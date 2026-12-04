@@ -1,9 +1,16 @@
 """
 Purpose: the deterministic SAF-529 analysis pipeline. job spec -> validate -> STEP -> mesh -> material -> deck -> CalculiX ->
   convergence loop -> results -> hand-calc cross-check -> margins of safety -> report. No LLM anywhere in here.
-Owns: run_fea(raw_spec, runs_dir, inputs_dir) -> {"results": dict, "report_markdown": str, "run_dir": str}.
+Owns: run_fea(raw_spec, runs_dir, inputs_dir, report_date) -> {"results": dict, "report_markdown": str, "run_dir": str,
+  "field": dict}, where field is the surface plot data (field.py).
 Notes: same spec, same pipeline, same solver -> same results.json byte for byte. Each run keeps its spec, mesh stats, solver
-  version and results in runs/<run_id>/ for audit; audit.json alone carries wall-clock times.
+  version and results in runs/<run_id>/ for audit; audit.json alone carries wall-clock times, and only the report carries
+  the date it was run (today on the machine that ran it, unless report_date is given).
+  On a straight cantilever (cantilever_beam, round_bar) the fixed root is where the bending moment is largest, but it is
+  also where the idealized fixed support makes the FEA stress singular, so peaks there can't be used. Margins therefore use
+  the larger of the peak outside the support zone and the nominal bending stress at the root: the FEA bending stress at the
+  hand-check station, scaled by statics to the root (M_root / M_station). That keeps margins from landing on a section
+  inboard of the real critical one.
 """
 from __future__ import annotations
 
@@ -14,6 +21,7 @@ import json
 import platform
 import shutil
 import time
+from datetime import date
 from pathlib import Path
 
 import meshio
@@ -21,8 +29,9 @@ import numpy as np
 
 from . import PIPELINE_VERSION
 from .deck import write_deck
+from .field import surface_field
 from .frd import read_frd, von_mises
-from .handcalc import AXES, beam_bending_check, tip_deflection_check
+from .handcalc import AXES, beam_bending_check, root_moment, station_moment, tip_deflection_check
 from .materials import lookup_material
 from .mesh import MeshResult, face_key, gmsh_version, mesh_step
 from .report import render_report
@@ -115,7 +124,7 @@ def _solve_level(level: int, size: float, spec: dict, step: Path, run_dir: Path,
     mesh = mesh_step(step, size, faces)
     if mesh.node_count > spec["mesh"]["max_nodes"]:
         return {"mesh": mesh, "too_big": True}
-    write_deck(level_dir / f"{JOB}.inp", spec["name"], mesh, material, supports, spec["loads"])
+    nodal_loads = write_deck(level_dir / f"{JOB}.inp", spec["name"], mesh, material, supports, spec["loads"])
     frd_path = run_ccx(level_dir, JOB)
     blocks = read_frd(frd_path)
     missing = [name for name in ("DISP", "STRESS", "FORC") if name not in blocks]
@@ -141,7 +150,10 @@ def _solve_level(level: int, size: float, spec: dict, step: Path, run_dir: Path,
     eval_index = int(np.argmax(np.where(keep, vm, -1.0)))
     peak_index = int(np.argmax(vm))
     support_nodes = np.unique(np.concatenate([mesh.faces[face_key(s["face"])].node_ids for s in supports]))
-    reaction = forces[order(support_nodes)].sum(axis=0)
+    # CalculiX reports reactions net of any load applied on a held node (a body load reaches the support faces too), so
+    # those loads are added back: the supports carry them directly.
+    held_loads = [nodal_loads[int(n)] for n in support_nodes if int(n) in nodal_loads]
+    reaction = forces[order(support_nodes)].sum(axis=0) - (np.sum(held_loads, axis=0) if held_loads else 0.0)
 
     return {
         "mesh": mesh,
@@ -151,6 +163,8 @@ def _solve_level(level: int, size: float, spec: dict, step: Path, run_dir: Path,
         "disp": disp,
         "stress": stress,
         "vm": vm,
+        "eval_index": eval_index,
+        "peak_index": peak_index,
         "summary": {
             "level": level,
             "target_size_in": size,
@@ -167,7 +181,7 @@ def _solve_level(level: int, size: float, spec: dict, step: Path, run_dir: Path,
     }
 
 
-def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None) -> dict:
+def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None, report_date: str | None = None) -> dict:
     spec = load_spec(raw_spec)
     geometry = spec["geometry"]
     template = geometry.get("template") if geometry["source"] == "template" else None
@@ -209,7 +223,9 @@ def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None) -> d
     started_at = time.time()
 
     step = _resolve_step(spec, run_dir, inputs_dir)
-    faces = [s["face"] for s in supports] + [load["face"] for load in spec["loads"]]
+    faces = [s["face"] for s in supports] + [load["face"] for load in spec["loads"] if "face" in load]
+    if "hand_check" in spec and "tip_deflection" in spec["hand_check"]:
+        faces.append({"axis": spec["hand_check"]["beam_axis"], "side": "max"})
 
     if "initial_size_in" not in spec["mesh"] or "exclude_near_supports_in" not in spec["evaluation"]:
         probe = mesh_step(step, 1e9, faces)
@@ -223,6 +239,11 @@ def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None) -> d
         "or convergence (Saint-Venant)."
     )
     assumptions.append(f"Material: {material.name}, {material.basis} values, {material.temperature_basis}.")
+    if any(load["type"] == "distributed" for load in spec["loads"]):
+        assumptions.append(
+            "A distributed load is applied as a uniform body load through the whole part, which on a straight bar is the same "
+            "as a uniform load per inch along its length."
+        )
 
     mesh_cfg = spec["mesh"]
     levels, history, converged, current = [], [], False, None
@@ -269,7 +290,7 @@ def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None) -> d
         check = spec["hand_check"]
         checks.append(beam_bending_check(check, total_load, mesh.coords, current["stress"], scale))
         if "tip_deflection" in check:
-            load_face_nodes = mesh.faces[face_key(spec["loads"][0]["face"])].node_ids
+            load_face_nodes = mesh.faces[face_key({"axis": check["beam_axis"], "side": "max"})].node_ids
             index = {int(n): i for i, n in enumerate(mesh.node_ids)}
             face_disp = current["disp"][[index[int(n)] for n in load_face_nodes]]
             checks.append(tip_deflection_check(check, total_load, material.as_dict(), face_disp))
@@ -277,6 +298,29 @@ def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None) -> d
     equilibrium_error = float(np.linalg.norm(np.asarray(final["reaction_lbf"]) + total_load) / max(np.linalg.norm(total_load), 1e-12))
 
     sigma = final["peak_von_mises_evaluated_psi"]
+    governing = {"psi": sigma, "source": "peak von Mises outside the support zone", "location_in": final["peak_location_in"]}
+    bending = next((c for c in checks if c["check"] == "bending stress at station"), None)
+    # The statics scaling puts the fixed root at x = 0, which only the straight-cantilever templates guarantee; a STEP part
+    # keeps the peak outside the support zone.
+    if bending and "tip_deflection" in spec.get("hand_check", {}) and spec["geometry"]["source"] == "template":
+        check = spec["hand_check"]
+        force = abs(float(total_load[AXES[check["load_axis"]]]))
+        ratio = root_moment(check, force) / station_moment(check, force, check["station"])
+        root = bending["fea"] * ratio
+        governing["root_nominal_psi"] = root
+        assumptions.append(
+            f"The fixed root carries the largest bending moment, but its FEA stress is singular, so margins use the larger of "
+            f"the peak outside the support zone ({sigma:,.0f} psi) and the nominal bending stress at the root ({root:,.0f} psi: "
+            f"the FEA bending stress at x = {check['station']:.4g} in, {bending['fea']:,.0f} psi, times M_root / M_station = "
+            f"{ratio:.4g} from statics)."
+        )
+        if root > sigma:
+            fiber = AXES[check["fiber"]["axis"]]
+            location = [float(mesh.bbox[0]), *[float((mesh.bbox[a] + mesh.bbox[a + 3]) / 2) for a in (1, 2)]]
+            location[fiber] = float(check["fiber"]["value"])
+            governing = {**governing, "psi": root, "source": "nominal bending stress at the fixed root (FEA at the station, scaled by statics)",
+                         "location_in": location}
+    sigma = governing["psi"]
     fos = spec["factor_of_safety_ultimate"]
     if spec["load_level"] == "limit":
         yield_ms = material.fty_psi / sigma - 1
@@ -323,11 +367,14 @@ def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None) -> d
         "applied_load_lbf": [float(v) for v in total_load],
         "equilibrium_error": equilibrium_error,
         "hand_checks": checks,
+        "governing_stress": governing,
         "margins": margins,
         "verdict": verdict,
         "valid": not problems,
     })
-    report = render_report(results)
+    report = render_report(results, report_date or date.today().isoformat())
+    field = surface_field(mesh, current["vm"], current["disp"], current["eval_index"], current["peak_index"], supports,
+                          results["governing_stress"])
 
     (run_dir / "job_spec.json").write_text(json.dumps(spec, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (run_dir / "results.json").write_text(json.dumps(results, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -342,4 +389,4 @@ def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None) -> d
         "level_solve_seconds": [round(level["solve_seconds"], 2) for level in levels],
         "results_sha256": hashlib.sha256((run_dir / "results.json").read_bytes()).hexdigest(),
     }, indent=2) + "\n", encoding="utf-8")
-    return {"results": results, "report_markdown": report, "run_dir": str(run_dir)}
+    return {"results": results, "report_markdown": report, "run_dir": str(run_dir), "field": field}

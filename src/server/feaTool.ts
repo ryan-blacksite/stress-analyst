@@ -41,9 +41,12 @@ export const RUN_FEA_TOOL_DEFINITION: ToolDefinition = {
       'Run a linear-static finite element analysis (CalculiX) of a part and get back a margins-of-safety report. '
       + 'You only build the job spec; the pipeline meshes, solves, checks convergence, cross-checks against a hand calc '
       + 'and computes margins. Units are inches, lbf, psi and degrees F. Geometry is a template from the fixed list '
-      + '(cantilever_beam: length_in, width_in, height_in; l_bracket: arm_length_in, leg_height_in, width_in, thickness_in, '
-      + 'fillet_radius_in) or a STEP file. Templates run along x with the support on the x min face and the load on the x max '
-      + 'face. If the user gave no supports, pass "template_default" and tell the user the supports were assumed. '
+      + '(cantilever_beam: rectangular section, length_in, width_in, height_in; round_bar: solid circular section, length_in, '
+      + 'diameter_in; l_bracket: arm_length_in, leg_height_in, width_in, thickness_in, fillet_radius_in) or a STEP file. '
+      + 'Model the part the user described: a round bar or rod is round_bar, never a square cantilever_beam. Templates run '
+      + 'along x with the support on the x min face. A tip load is a force on the x max face; a load per inch along the '
+      + 'beam (e.g. 100 lb/in) is ONE distributed load whose total_lbf is the whole load (100 lb/in x 12 in = 1200 lbf), '
+      + 'never a tip force. If the user gave no supports, pass "template_default" and tell the user the supports were assumed. '
       + 'Report the numbers exactly as returned; never change them.',
     parameters: {
       type: 'object',
@@ -52,11 +55,19 @@ export const RUN_FEA_TOOL_DEFINITION: ToolDefinition = {
         name: { type: 'string', description: 'Short name for the analysis.' },
         geometry: {
           type: 'object',
-          description: 'Either {"source":"template","template":..., "params":{...}} or {"source":"step","step_file":"part.step"}.',
+          description: 'Either {"source":"template","template":"cantilever_beam","params":{"length_in":10,"width_in":1,"height_in":1}}, '
+            + '{"source":"template","template":"round_bar","params":{"length_in":12,"diameter_in":1}} '
+            + 'or {"source":"step","step_file":"part.step"}. A template always needs params with every dimension in inches.',
           properties: {
             source: { type: 'string', enum: ['template', 'step'] },
-            template: { type: 'string', enum: ['cantilever_beam', 'l_bracket'] },
-            params: { type: 'object', additionalProperties: { type: 'number' } },
+            template: { type: 'string', enum: ['cantilever_beam', 'round_bar', 'l_bracket'] },
+            params: {
+              type: 'object',
+              description: 'Required with a template. cantilever_beam: length_in, width_in, height_in (length at least 4x the '
+                + 'larger section side). round_bar: length_in, diameter_in (length at least 4x diameter). '
+                + 'l_bracket: arm_length_in, leg_height_in, width_in, thickness_in, fillet_radius_in.',
+              additionalProperties: { type: 'number' },
+            },
             step_file: { type: 'string' },
           },
           required: ['source'],
@@ -72,15 +83,18 @@ export const RUN_FEA_TOOL_DEFINITION: ToolDefinition = {
         },
         loads: {
           type: 'array',
-          description: 'Forces spread evenly over a face: {"type":"force","face":{...},"total_lbf":[Fx,Fy,Fz]}.',
+          description: 'A force spread evenly over a face (a tip load): {"type":"force","face":{"axis":"x","side":"max"},"total_lbf":[Fx,Fy,Fz]}; '
+            + 'or a load spread evenly along the whole length of a cantilever_beam or round_bar: '
+            + '{"type":"distributed","total_lbf":[0,0,-1200]} for 100 lb/in down over 12 in (total_lbf is the whole load). '
+            + 'Down is -z.',
           items: {
             type: 'object',
             properties: {
-              type: { type: 'string', enum: ['force'] },
-              face: FACE,
+              type: { type: 'string', enum: ['force', 'distributed'] },
+              face: { ...FACE, description: 'Only for type "force".' },
               total_lbf: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
             },
-            required: ['type', 'face', 'total_lbf'],
+            required: ['type', 'total_lbf'],
           },
         },
         load_level: { type: 'string', enum: ['limit', 'ultimate'] },

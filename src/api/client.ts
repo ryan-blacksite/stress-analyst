@@ -1,5 +1,6 @@
 import type {
   ChatMessage,
+  FeaField,
   MessageAttachment,
   ReportStepStatus,
   StressToolExecution,
@@ -481,6 +482,60 @@ function applyLocalSolverGuidance(
   return result;
 }
 
+/**
+ * FEA fields (surface mesh + nodal results) by run id. The solver's reply carries one for the 3D view, but it is large
+ * and of no use to the analyst, so it is taken off the reply here and never sent to our server or the model.
+ * Fields live only in this page; a saved analysis reopened later has none.
+ */
+const MAX_STORED_FEA_FIELDS = 12;
+const feaFields = new Map<string, FeaField>();
+const feaFieldListeners = new Set<() => void>();
+
+function isFeaField(value: unknown): value is FeaField {
+  if (!value || typeof value !== 'object') return false;
+  const field = value as Partial<FeaField>;
+  return field.version === 1
+    && Array.isArray(field.nodes)
+    && Array.isArray(field.triangles)
+    && Array.isArray(field.von_mises_psi)
+    && Array.isArray(field.displacement_in)
+    && field.nodes.length > 0
+    && field.von_mises_psi.length === field.nodes.length
+    && field.displacement_in.length === field.nodes.length;
+}
+
+/** Returns the reply without its `field`, keeping a valid field on the page under results.run_id. */
+function keepFeaFieldOnPage(reply: Record<string, unknown>): Record<string, unknown> {
+  if (!('field' in reply)) return reply;
+  const { field, ...forServer } = reply;
+  const results = reply.results && typeof reply.results === 'object'
+    ? (reply.results as Record<string, unknown>)
+    : undefined;
+  const runId = typeof results?.run_id === 'string' ? results.run_id : '';
+  if (runId && isFeaField(field)) {
+    feaFields.delete(runId);
+    feaFields.set(runId, field);
+    while (feaFields.size > MAX_STORED_FEA_FIELDS) {
+      const oldest = feaFields.keys().next().value;
+      if (oldest === undefined) break;
+      feaFields.delete(oldest);
+    }
+    feaFieldListeners.forEach((listener) => listener());
+  }
+  return forServer;
+}
+
+export function getFeaField(runId: string | undefined): FeaField | undefined {
+  return runId ? feaFields.get(runId) : undefined;
+}
+
+export function subscribeFeaFields(listener: () => void): () => void {
+  feaFieldListeners.add(listener);
+  return () => {
+    feaFieldListeners.delete(listener);
+  };
+}
+
 export async function sendChatMessage(
   history: ChatMessage[],
   message: string,
@@ -509,7 +564,7 @@ export async function sendChatMessage(
   for (let run = 0; result.localToolRequest && run < MAX_LOCAL_RUNS; run += 1) {
     earlierExecutions.push(...(result.toolExecutions ?? []));
     const { toolName, args, priorTools } = result.localToolRequest;
-    const reply = await runOnLocalSolver(args);
+    const reply = keepFeaFieldOnPage(await runOnLocalSolver(args));
     result = await postStressChat({ ...baseBody, localFea, localToolResult: { toolName, args, reply, priorTools } });
   }
   if (earlierExecutions.length) {

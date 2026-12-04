@@ -1,0 +1,172 @@
+/*
+ * Purpose: layout of the 3D FEA results view (toolbar, live WebGL view with its 2D overlay, print snapshot).
+ * Owns: every .fea-viewer* rule, including what prints.
+ * Notes: the overlay reads `color` and the --text-2/--accent/--border-strong variables from .fea-viewer__live, so the
+ *   labels follow the app theme on screen; the print snapshot is drawn on white with dark text regardless of theme.
+ */
+.fea-viewer {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: var(--font-sans);
+}
+
+.fea-viewer__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  font-size: 12px;
+  color: var(--text-1);
+}
+
+.fea-viewer__segmented {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.fea-viewer__segmented button {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--text-1);
+  background: transparent;
+}
+
+.fea-viewer__segmented button + button {
+  border-left: 1px solid var(--border-strong);
+}
+
+.fea-viewer__segmented button.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.fea-viewer__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.fea-viewer__toggle input {
+  accent-color: var(--accent);
+}
+
+.fea-viewer__reset {
+  padding: 4px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.fea-viewer__reset:hover,
+.fea-viewer__segmented button:hover {
+  color: var(--accent-hover);
+}
+
+.fea-viewer__hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.fea-viewer__live {
+  position: relative;
+  width: 100%;
+  height: clamp(320px, 52vh, 480px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  overflow: hidden;
+  color: var(--text-0);
+  background:
+    radial-gradient(circle at 60% 35%, rgba(70, 84, 110, 0.55), transparent 70%),
+    var(--bg-elevated);
+}
+
+.fea-viewer__gl,
+.fea-viewer__overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.fea-viewer__gl {
+  cursor: grab;
+  touch-action: none;
+}
+
+.fea-viewer__gl:active {
+  cursor: grabbing;
+}
+
+.fea-viewer__overlay {
+  pointer-events: none;
+}
+
+.fea-viewer__live.is-failed .fea-viewer__gl,
+.fea-viewer__live.is-failed .fea-viewer__overlay {
+  display: none;
+}
+
+.fea-viewer__failure {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  font-size: 12px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.fea-viewer__failure img {
+  max-width: 100%;
+  max-height: 85%;
+  background: #fff;
+}
+
+.fea-viewer__print {
+  display: none;
+}
+
+.fea-viewer__loading {
+  height: clamp(320px, 52vh, 480px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-2);
+  border: 1px dashed var(--border-subtle);
+  border-radius: 10px;
+}
+
+@media print {
+  .fea-viewer__toolbar,
+  .fea-viewer__live,
+  .fea-viewer__loading {
+    display: none !important;
+  }
+
+  .fea-viewer__print {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid #000;
+    break-inside: avoid;
+  }
+}
+
+.report__figure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

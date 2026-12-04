@@ -1,15 +1,30 @@
-import { Children, cloneElement, isValidElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Children,
+  cloneElement,
+  isValidElement,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import {
+  getFeaField,
   listAnalysisFiles,
   makeAnalysisFilename,
   readAnalysisFile,
   resetChatConversation,
   saveAnalysisFile,
   sendChatMessage,
+  subscribeFeaFields,
   type StressWorkspaceFile,
 } from '../api/client';
 import type {
@@ -23,6 +38,9 @@ import type {
 } from '../types';
 import { LocalSolverBadge } from './LocalSolverBadge';
 import './Workspace.css';
+
+// three.js is loaded only when an FEA result with a field is on the canvas.
+const FeaFieldViewer = lazy(() => import('./FeaFieldViewer'));
 
 const WELCOME: ChatMessage = {
   id: 'welcome',
@@ -1606,6 +1624,31 @@ function CanvasNotationText({ text }: { text: string | undefined }) {
   return <>{renderCanvasNotation(text)}</>;
 }
 
+/** The run id of a run_fea result, which keys the FEA field kept on the page. */
+function feaRunId(execution: StressToolExecution): string | undefined {
+  const parsed = execution.resultParsed;
+  if ((parsed?.toolName ?? execution.toolName) !== 'run_fea') return undefined;
+  const results = parsed?.data?.results;
+  if (!results || typeof results !== 'object') return undefined;
+  const runId = (results as Record<string, unknown>).run_id;
+  return typeof runId === 'string' && runId ? runId : undefined;
+}
+
+/** 3D results view for a run_fea result whose field is still on this page; nothing for a reopened file. */
+function FeaResultFigure({ execution }: { execution: StressToolExecution }) {
+  const runId = feaRunId(execution);
+  const field = useSyncExternalStore(subscribeFeaFields, () => getFeaField(runId));
+  if (!field) return null;
+  return (
+    <div className="report__figure">
+      <div className="report__block-title">FEA results</div>
+      <Suspense fallback={<div className="fea-viewer__loading">Loading 3D view...</div>}>
+        <FeaFieldViewer field={field} />
+      </Suspense>
+    </div>
+  );
+}
+
 function ToolExecutionSection({
   execution,
   entering = false,
@@ -1687,6 +1730,8 @@ function ToolExecutionSection({
           </table>
         </div>
       )}
+
+      <FeaResultFigure execution={execution} />
 
       {parsed?.calculationSteps && parsed.calculationSteps.length > 0 && (
         <div className="report__steps">

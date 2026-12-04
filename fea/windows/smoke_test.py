@@ -1,8 +1,9 @@
 """
 Purpose: prove a built StressAnalystSolver.exe works the way a user meets it: it starts, serves the Stress Analyst page and
   its scripts at http://127.0.0.1:18765, passes the page's chat call through to the live site, answers /health, and runs
-  the cantilever benchmark from the page's own origin to a valid result. Run by CI after the build; exits non-zero on any
-  failure.
+  the cantilever benchmark from the page's own origin to a valid result, then replays whole FEA chat turns against it
+  (scripts/e2e-fea-turn.ts: a bad spec fixed, a rejected run retried, and Ryan's round bar with a distributed load). Run
+  by CI after the build; exits non-zero on any failure.
 Notes: the chat check sends no access code, so the live site must answer 401 (it is reachable and guarded); a 503 means
   the site has no access code set.
 """
@@ -91,6 +92,16 @@ def check_chat_pass_through() -> None:
         raise SystemExit(f"Expected the live site's 401 (no access code sent) through the pass-through, got {status}.")
 
 
+def check_chat_turns() -> None:
+    """The analyst's FEA chat turns, scripted model, real program: needs Node 22 (CI sets it up before this runs)."""
+    repo = ROOT.parent
+    out = subprocess.run(["node", "--experimental-strip-types", str(repo / "scripts" / "e2e-fea-turn.ts"), URL],
+                         cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
+    print((out.stdout[-4000:] + out.stderr[-2000:]).encode("ascii", "replace").decode())
+    if out.returncode != 0:
+        raise SystemExit("The FEA chat turns failed against the built program.")
+
+
 def main(exe: str) -> int:
     spec = (Path(__file__).resolve().parent.parent / "examples" / "cantilever_benchmark.json").read_bytes()
     proc = subprocess.Popen([exe], stdin=subprocess.DEVNULL, env={**os.environ, "FEA_NO_BROWSER": "1"})
@@ -123,6 +134,7 @@ def main(exe: str) -> int:
         print("verdict:", results.get("verdict"))
         if not results.get("valid"):
             raise SystemExit("The cantilever benchmark did not come back valid.")
+        check_chat_turns()
         return 0
     finally:
         proc.terminate()

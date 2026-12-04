@@ -1,12 +1,12 @@
-import { RUN_FEA_TOOL_DEFINITION, runFea } from './feaTool';
-import { getKnowledgeDocumentText, retrieveRelevantAnalysisReferences } from './knowledgeBase';
-import { MATERIAL_DATABASE } from './materialDatabase';
+import { RUN_FEA_TOOL_DEFINITION, runFea } from './feaTool.ts';
+import { getKnowledgeDocumentText, retrieveRelevantAnalysisReferences } from './knowledgeBase.ts';
+import { MATERIAL_DATABASE } from './materialDatabase.ts';
 import type {
   CalculationStep,
   MarginOfSafetyResult,
   ToolDefinition,
   ToolExecutionResult,
-} from './types';
+} from './types.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -144,7 +144,8 @@ async function getMarginOfSafety(args: JsonRecord): Promise<ToolExecutionResult>
     summary: `Margin of safety: ${signed(result.marginOfSafety)} (${result.status}).`,
     status: result.status,
     governingMargin: result.marginOfSafety,
-    data: result as unknown as JsonRecord,
+    // applied is a stress or a load; say which, so nothing compares a load with an FEA stress.
+    data: { ...(result as unknown as JsonRecord), applied_quantity: asNumber(args.applied_load) !== undefined ? 'load' : 'stress' },
     calculationSteps,
   };
 }

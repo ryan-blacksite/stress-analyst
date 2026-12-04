@@ -1,6 +1,6 @@
 """
 SAF-529 phase 1 checks: materials, spec validation, mesh node order, the cantilever benchmark against hand calcs,
-repeatability, and the plain STEP input path. Run with: python3 -m unittest discover -s tests (from the fea folder).
+repeatability, the plain STEP input path, and Ryan's round bar with a distributed load (2026-12-04) with its plot data. Run with: python3 -m unittest discover -s tests (from the fea folder).
 """
 from __future__ import annotations
 
@@ -136,6 +136,68 @@ class CantileverBenchmarkTests(unittest.TestCase):
         report = self.first["report_markdown"]
         for heading in ("## Assumptions", "## Mesh convergence", "## Hand-calc cross-check", "## Margins of safety"):
             self.assertIn(heading, report)
+
+
+# Ryan's case from 2026-12-04: 1 in diameter 7075-T6 round bar, 12 in cantilever, 100 lbf/in down (1,200 lbf), ultimate.
+# Hand calc: M_root = w L^2 / 2 = 7,200 in-lbf, I = pi d^4 / 64 = 0.04909 in^4, sigma = M c / I = 73,340 psi,
+# MS_ult = 76,000 / 73,340 - 1 = +0.036.
+ROUND_BAR = {
+    "spec_version": "1",
+    "name": "7075-T6 round cantilever, 100 lbf/in",
+    "geometry": {"source": "template", "template": "round_bar", "params": {"length_in": 12, "diameter_in": 1}},
+    "material": "7075-T6",
+    "temperature_f": 70,
+    "supports": "template_default",
+    "loads": [{"type": "distributed", "total_lbf": [0, 0, -1200]}],
+    "load_level": "ultimate",
+}
+
+
+class RoundBarDistributedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.out = run_fea(ROUND_BAR, Path(cls.tmp.name), report_date="2026-12-04")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_matches_the_hand_calc_and_uses_the_root_stress(self):
+        r = self.out["results"]
+        self.assertTrue(r["valid"], r["verdict"])
+        self.assertEqual({c["check"]: c["status"] for c in r["hand_checks"]},
+                         {"bending stress at station": "PASS", "tip deflection": "PASS"})
+        self.assertLess(r["equilibrium_error"], 1e-4)
+        root = 1200 * 12 / 2 * 0.5 / (np.pi / 64)
+        self.assertAlmostEqual(r["governing_stress"]["psi"] / root, 1.0, delta=0.02)
+        self.assertIn("root", r["governing_stress"]["source"])
+        ultimate = next(m for m in r["margins"] if m["check"] == "ultimate")
+        self.assertAlmostEqual(ultimate["margin"], 76000 / root - 1, delta=0.02)
+
+    def test_report_is_dated_and_says_what_was_modelled(self):
+        report = self.out["report_markdown"]
+        self.assertIn("Date: 2026-12-04", report)
+        self.assertIn("solid round cantilever bar", report)
+        self.assertIn("spread evenly along the part's length", report)
+        self.assertNotIn("Date", json.dumps(self.out["results"]))
+
+    def test_plot_field_covers_the_surface(self):
+        field = self.out["field"]
+        nodes, triangles = np.asarray(field["nodes"]), np.asarray(field["triangles"])
+        self.assertEqual(len(nodes), len(field["von_mises_psi"]))
+        self.assertEqual(len(nodes), len(field["displacement_in"]))
+        self.assertLess(triangles.max(), len(nodes))
+        # Closed outer surface: area = 2 end caps + the curved side, outward normals sum to zero.
+        a, b, c = nodes[triangles[:, 0]], nodes[triangles[:, 1]], nodes[triangles[:, 2]]
+        normals = np.cross(b - a, c - a) / 2
+        area = np.linalg.norm(normals, axis=1).sum()
+        self.assertAlmostEqual(area / (2 * np.pi / 4 + np.pi * 12), 1.0, delta=0.01)
+        self.assertLess(np.linalg.norm(normals.sum(axis=0)), 1e-3 * area)
+        # Outward: the volume from the divergence theorem is positive and close to pi d^2 L / 4.
+        volume = np.einsum("ij,ij->", a, np.cross(b, c)) / 6
+        self.assertAlmostEqual(volume / (np.pi / 4 * 12), 1.0, delta=0.01)
+        self.assertAlmostEqual(field["governing"]["von_mises_psi"], self.out["results"]["governing_stress"]["psi"], delta=5)
 
 
 class StepInputTests(unittest.TestCase):
