@@ -21,6 +21,26 @@ STAGE = HERE / "stage"
 PREFIX = Path(sys.prefix)
 SEARCH_DIRS = [PREFIX / "Library" / "bin", PREFIX / "Library" / "mingw-w64" / "bin", PREFIX / "bin", PREFIX, PREFIX / "DLLs"]
 
+# Conda ships UCRT/VC runtime files next to mingw binaries; copying them beside ccx.exe makes the loader
+# pick those copies (app directory wins) instead of System32, and ccx won't start.
+SYSTEM_DLL_PREFIXES = ("api-ms-win-", "ext-ms-win-")
+SYSTEM_DLL_NAMES = frozenset(
+    {
+        "ucrtbase.dll",
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+        "msvcp140.dll",
+        "msvcp140_1.dll",
+        "msvcp140_2.dll",
+        "concrt140.dll",
+    }
+)
+
+
+def bundles_with_exe(dll_name: str) -> bool:
+    lower = dll_name.lower()
+    return not (lower.startswith(SYSTEM_DLL_PREFIXES) or lower in SYSTEM_DLL_NAMES)
+
 
 def find_one(patterns: list[str]) -> Path:
     for pattern in patterns:
@@ -35,6 +55,15 @@ def find_one(patterns: list[str]) -> Path:
     raise SystemExit(f"Not found in {PREFIX}: {patterns}")
 
 
+def _import_dll_names(pe: pefile.PE) -> list[str]:
+    names: list[str] = []
+    for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+        names.append(entry.dll.decode("ascii", "replace"))
+    for entry in getattr(pe, "DIRECTORY_ENTRY_DELAY_IMPORT", []):
+        names.append(entry.dll.decode("ascii", "replace"))
+    return names
+
+
 def dll_closure(binary: Path) -> list[Path]:
     """Every DLL the binary loads that ships in the build environment (not with Windows), found recursively."""
     found: dict[str, Path] = {}
@@ -42,11 +71,15 @@ def dll_closure(binary: Path) -> list[Path]:
     while queue:
         current = queue.pop()
         pe = pefile.PE(str(current), fast_load=True)
-        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
-        for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
-            name = entry.dll.decode("ascii", "replace")
+        pe.parse_data_directories(
+            directories=[
+                pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+                pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"],
+            ]
+        )
+        for name in _import_dll_names(pe):
             key = name.lower()
-            if key in found:
+            if key in found or not bundles_with_exe(name):
                 continue
             for folder in [current.parent, *SEARCH_DIRS]:
                 candidate = folder / name
