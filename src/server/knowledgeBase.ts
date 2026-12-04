@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Dirent, promises as fs } from 'node:fs';
 import * as path from 'node:path';
 
-import { openRouterFetch } from './openrouter';
+import { openRouterFetch } from './openrouter.ts';
 import type {
   EmbeddingResponse,
   KnowledgeChunk,
@@ -16,6 +16,17 @@ const CACHE_FILE = path.join(CACHE_DIR, 'stress-analyst-knowledge.json');
 const EMBEDDING_MODEL = process.env.STRESS_ANALYST_EMBEDDING_MODEL ?? 'openai/text-embedding-3-small';
 const RERANK_MODEL = 'cohere/rerank-4-fast';
 const DEFAULT_TOP_K = 4;
+const EMBEDDING_BATCH_SIZE = 64;
+/** Each embedded piece stays far under the embedding model's 8,192-token input limit, even for URL-heavy text. */
+export const MAX_CHUNK_CHARS = 6_000;
+/** Part of the cache key, so a change in how sections are split re-embeds instead of reusing old pieces. */
+const CHUNKING_VERSION = 'chunks-v2';
+/**
+ * On Vercel the function must never embed the whole library on a user's request: it takes minutes. The build embeds it
+ * once (scripts/build-vercel-output.ts) and ships the cache file; if that file is missing, retrieval is skipped and the
+ * analyst runs without reference excerpts rather than stuffing the whole library into the prompt.
+ */
+const PREBUILT_ONLY = Boolean(process.env.VERCEL);
 
 interface KnowledgeDocument {
   absolutePath: string;
@@ -130,6 +141,29 @@ function splitByHeadings(markdown: string): Array<{ heading: string; text: strin
   return sections;
 }
 
+/**
+ * Splits one section's body into pieces of at most maxChars, at blank lines where it can and hard cuts where one
+ * paragraph is longer than that. Returns the body unchanged when it already fits.
+ */
+export function splitForEmbedding(body: string, maxChars = MAX_CHUNK_CHARS): string[] {
+  if (body.length <= maxChars) return [body];
+  const pieces: string[] = [];
+  let current = '';
+  for (const paragraph of body.split(/\n\s*\n/)) {
+    const parts: string[] = [];
+    for (let start = 0; start < paragraph.length; start += maxChars) parts.push(paragraph.slice(start, start + maxChars));
+    for (const part of parts) {
+      if (current && current.length + 2 + part.length > maxChars) {
+        pieces.push(current);
+        current = '';
+      }
+      current = current ? `${current}\n\n${part}` : part;
+    }
+  }
+  if (current.trim()) pieces.push(current);
+  return pieces;
+}
+
 function hashContent(content: string): string {
   return createHash('sha256').update(content).digest('hex');
 }
@@ -227,13 +261,67 @@ async function rerankScoredChunks(
   }
 }
 
+async function embedBatch(texts: string[]): Promise<number[][]> {
+  const response = await openRouterFetch<EmbeddingResponse>('/embeddings', {
+    model: EMBEDDING_MODEL,
+    input: texts,
+  });
+  const vectors = (response.data ?? []).map((item) => item.embedding);
+  if (vectors.length !== texts.length || vectors.some((vector) => !vector?.length)) {
+    throw new Error(`Embedding response returned ${vectors.length} vectors for ${texts.length} inputs.`);
+  }
+  return vectors;
+}
+
+async function knowledgeHash(documents: KnowledgeDocument[]): Promise<string> {
+  const hashInput = documents
+    .map((document) => `${document.relativePath}\n${document.content}`)
+    .join('\n\n===\n\n');
+  return hashContent(`${CHUNKING_VERSION}\n${MAX_CHUNK_CHARS}\n${hashInput}`);
+}
+
+async function embedDocuments(documents: KnowledgeDocument[]): Promise<KnowledgeChunk[]> {
+  const pending: Array<{ heading: string; text: string }> = [];
+  for (const document of documents) {
+    for (const section of splitByHeadings(document.content)) {
+      const pieces = splitForEmbedding(section.text);
+      pieces.forEach((piece, index) => {
+        const part = pieces.length > 1 ? ` (part ${index + 1} of ${pieces.length})` : '';
+        const text = index === 0 ? piece : `## ${section.heading}${part}\n\n${piece}`;
+        pending.push({
+          heading: `${document.relativePath} :: ${section.heading}${part}`,
+          text: `Source: ${document.relativePath}\n\n${text}`,
+        });
+      });
+    }
+  }
+
+  const chunks: KnowledgeChunk[] = [];
+  for (let start = 0; start < pending.length; start += EMBEDDING_BATCH_SIZE) {
+    const batch = pending.slice(start, start + EMBEDDING_BATCH_SIZE);
+    const vectors = await embedBatch(batch.map((item) => item.text));
+    batch.forEach((item, index) => chunks.push({ ...item, embedding: vectors[index] }));
+  }
+  return chunks;
+}
+
+/** Embeds the knowledge library and writes the cache file, unless a cache for the same content already exists. */
+export async function buildKnowledgeCache(): Promise<{ chunks: number; reused: boolean }> {
+  const documents = await readKnowledgeDocuments();
+  const hash = await knowledgeHash(documents);
+  const persisted = await loadPersistedCache(hash);
+  if (persisted?.length) {
+    return { chunks: persisted.length, reused: true };
+  }
+  const chunks = await embedDocuments(documents);
+  await persistCache(hash, chunks);
+  return { chunks: chunks.length, reused: false };
+}
+
 async function initializeKnowledge(): Promise<KnowledgeChunk[] | null> {
   try {
     const documents = await readKnowledgeDocuments();
-    const hashInput = documents
-      .map((document) => `${document.relativePath}\n${document.content}`)
-      .join('\n\n===\n\n');
-    const hash = hashContent(hashInput);
+    const hash = await knowledgeHash(documents);
     const persisted = await loadPersistedCache(hash);
 
     if (persisted?.length) {
@@ -241,22 +329,12 @@ async function initializeKnowledge(): Promise<KnowledgeChunk[] | null> {
       return persisted;
     }
 
-    const chunks: KnowledgeChunk[] = [];
-
-    for (const document of documents) {
-      const sections = splitByHeadings(document.content);
-
-      for (const section of sections) {
-        const chunkText = `Source: ${document.relativePath}\n\n${section.text}`;
-        const embedding = await embedText(chunkText);
-        chunks.push({
-          heading: `${document.relativePath} :: ${section.heading}`,
-          text: chunkText,
-          embedding,
-        });
-      }
+    if (PREBUILT_ONLY) {
+      console.error('[stress-analyst/knowledgeBase] No prebuilt knowledge cache in this deployment; answering without reference excerpts.');
+      return null;
     }
 
+    const chunks = await embedDocuments(documents);
     chunkCache = chunks;
     await persistCache(hash, chunks);
     return chunks;
@@ -275,7 +353,7 @@ export async function retrieveRelevantAnalysisReferences(
   }
 
   const chunks = chunkCache ?? (await initPromise);
-  const knowledgeText = await readKnowledgeText().catch(() => '');
+  const knowledgeText = PREBUILT_ONLY ? '' : await readKnowledgeText().catch(() => '');
 
   if (!chunks?.length) {
     return {
