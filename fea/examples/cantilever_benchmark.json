@@ -1,0 +1,10 @@
+{
+  "spec_version": "1",
+  "name": "Cantilever benchmark, 10 x 1 x 1 in, 7075-T6, 500 lbf tip load",
+  "geometry": { "source": "template", "template": "cantilever_beam", "params": { "length_in": 10, "width_in": 1, "height_in": 1 } },
+  "material": "7075-T6",
+  "temperature_f": 70,
+  "supports": [{ "type": "fixed", "face": { "axis": "x", "side": "min" } }],
+  "loads": [{ "type": "force", "face": { "axis": "x", "side": "max" }, "total_lbf": [0, 0, -500] }],
+  "load_level": "limit"
+}

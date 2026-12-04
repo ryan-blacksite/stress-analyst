@@ -1,0 +1,51 @@
+{
+  "about": "FEA side of the Stress Analyst material database (SAF-529). Room-temperature values must match MATERIAL_DATABASE in src/server/stressTools.ts; src/server/feaMaterials.test.ts fails the build if they drift. Temperature policy: each table row holds the properties at temp_f. Inside room_temperature_band_f the 70 F row is used as is. Outside that band the pipeline interpolates between table rows and refuses to extrapolate, so a temperature with no data stops the run instead of guessing. Only room-temperature rows exist today; elevated and cryogenic rows have to come from our own data (MMPDS is licensed).",
+  "room_temperature_band_f": [32, 100],
+  "materials": {
+    "2024-t3": {
+      "name": "Al 2024-T3 clad sheet",
+      "aliases": ["2024-T3", "Al 2024-T3", "2024-T3 clad"],
+      "basis": "typical",
+      "source": "Aerospace Stress Analysis Reference Document §3.4",
+      "table": [
+        { "temp_f": 70, "ftu_ksi": 62, "fty_ksi": 50, "fcy_ksi": 39, "fsu_ksi": 40, "e_msi": 10.7, "g_msi": 4.0, "nu": 0.33, "cte_microstrain_per_f": 12.9 }
+      ]
+    },
+    "2024-t351": {
+      "name": "Al 2024-T351",
+      "aliases": ["2024-T351", "Al 2024-T351"],
+      "basis": "reference",
+      "source": "Knowledge document references to MMPDS guidance",
+      "table": [
+        { "temp_f": 70, "ftu_ksi": 64, "fty_ksi": 42, "fcy_ksi": 39, "fsu_ksi": 41, "e_msi": 10.6, "g_msi": 3.9, "nu": 0.33, "cte_microstrain_per_f": 12.8 }
+      ]
+    },
+    "7075-t6": {
+      "name": "Al 7075-T6",
+      "aliases": ["7075-T6", "Al 7075-T6", "7075"],
+      "basis": "typical",
+      "source": "Aerospace Stress Analysis Reference Document §3.4",
+      "table": [
+        { "temp_f": 70, "ftu_ksi": 76, "fty_ksi": 65, "fcy_ksi": 65, "fsu_ksi": 44, "e_msi": 10.4, "nu": 0.33, "cte_microstrain_per_f": 13 }
+      ]
+    },
+    "ti-6al-4v": {
+      "name": "Ti-6Al-4V",
+      "aliases": ["Ti-6Al-4V", "Ti 6-4", "Ti64"],
+      "basis": "reference",
+      "source": "Knowledge document §8 supplementary aerospace materials reference",
+      "table": [
+        { "temp_f": 70, "ftu_ksi": 138, "fty_ksi": 128, "fcy_ksi": 128, "fsu_ksi": 79, "e_msi": 16.5, "nu": 0.34, "cte_microstrain_per_f": 4.9 }
+      ]
+    },
+    "4130": {
+      "name": "4130 steel",
+      "aliases": ["4130", "4130 steel", "AISI 4130"],
+      "basis": "reference",
+      "source": "Knowledge document §7.2 / §8",
+      "table": [
+        { "temp_f": 70, "ftu_ksi": 97, "fty_ksi": 63, "fsu_ksi": 56, "e_msi": 29.5, "nu": 0.29, "cte_microstrain_per_f": 6.3 }
+      ]
+    }
+  }
+}
