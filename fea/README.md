@@ -67,8 +67,9 @@ FEA runs on the user's computer, for free, with nothing hosted.
    job spec back to the page, the page posts it to the solver on `http://127.0.0.1:18765`, and sends the reply back so the
    analyst can finish its answer. Results are also saved under `%LOCALAPPDATA%\StressAnalystSolver\runs`.
 
-The solver listens on 127.0.0.1 only, and only the Stress Analyst site (and localhost, for development) may call it from a
-browser. `python3 -m stress_fea local` starts the same thing from source on any OS.
+The solver listens on 127.0.0.1 only (default port **18765**), and only the Stress Analyst site (and localhost, for
+development) may call it from a browser. `GET /health` reports `service: stress-analyst-solver` so other tools on
+loopback are not mistaken for this program. `python3 -m stress_fea local` starts the same thing from source on any OS.
 
 The program is built by `.github/workflows/local-solver.yml` on Windows (`fea/windows/build.py`: CalculiX from conda-forge,
 gmsh from PyPI, PyInstaller one-file), which runs the cantilever benchmark through the built program and, on main, replaces
