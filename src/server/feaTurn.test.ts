@@ -121,7 +121,7 @@ test('after FEA, the answer says what was modeled and checks it against the hand
   assert.equal(describeFeaModel(RYAN_RESULTS),
     'solid round bar, 1 in diameter x 12 in long, fixed on the x min face; 1,200 lbf -z spread evenly along the length; ultimate load; 7075-T6 at 70 F.');
   const agree = withFeaOutcome('MS +0.04', [
-    { toolName: 'get_margin_of_safety', governingMargin: 0.04, data: { applied: RYAN_ROOT_STRESS } },
+    { toolName: 'get_margin_of_safety', governingMargin: 0.04, data: { applied: RYAN_ROOT_STRESS, applied_quantity: 'stress' } },
     { toolName: 'run_fea', data: { results: RYAN_RESULTS } },
   ]);
   assert.match(agree, /^\*\*What the FEA modeled:\*\* solid round bar/);
@@ -134,11 +134,18 @@ test('after FEA, the answer says what was modeled and checks it against the hand
     job_spec: { ...RYAN_RESULTS.job_spec, geometry: { source: 'template', template: 'cantilever_beam', params: { length_in: 12, width_in: 1, height_in: 1 } },
       loads: [{ type: 'force', face: { axis: 'x', side: 'max' }, total_lbf: [0, 0, -1200] }] } };
   const wrong = withFeaOutcome('MS -0.04', [
-    { toolName: 'get_margin_of_safety', governingMargin: 0.04, data: { applied: 36000 } },
+    { toolName: 'get_margin_of_safety', governingMargin: 0.04, data: { applied: 36000, applied_quantity: 'stress' } },
     { toolName: 'run_fea', data: { results: square } },
   ]);
   assert.match(wrong, /rectangular bar, 1 x 1 in section x 12 in long, fixed on the x min face; 1,200 lbf -z on the x max face/);
   assert.match(wrong, /\*\*Warning: the FEA and the hand calculation disagree by 120%\.\*\*/);
+
+  // A load-based margin (1,200 lbf against an allowable load) is not a stress, so it is not compared.
+  const load = withFeaOutcome('MS +0.04', [
+    { toolName: 'get_margin_of_safety', governingMargin: 0.2, data: { applied: 1200, applied_quantity: 'load' } },
+    { toolName: 'run_fea', data: { results: RYAN_RESULTS } },
+  ]);
+  assert.doesNotMatch(load, /Warning|Hand calc vs FEA|1,200 psi/);
 });
 
 test("today's date is US Central, not the server's UTC day", () => {

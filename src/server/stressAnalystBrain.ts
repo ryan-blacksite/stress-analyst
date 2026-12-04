@@ -261,7 +261,9 @@ export function feaCrossCheck(results: JsonRecord, handCalcs: ToolRecord[]): str
   }
   if (governing === undefined) return lines;
   for (const calc of handCalcs) {
-    const applied = isRecord(calc.data) && typeof calc.data.applied === 'number' ? calc.data.applied : undefined;
+    // Only a stress compares with the FEA stress; a load-based margin (applied_quantity 'load') is left out.
+    const applied = isRecord(calc.data) && typeof calc.data.applied === 'number' && calc.data.applied_quantity === 'stress'
+      ? calc.data.applied : undefined;
     if (!applied) continue;
     const difference = governing / applied - 1;
     const percent = `${(Math.abs(difference) * 100).toFixed(0)}%`;

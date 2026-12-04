@@ -144,7 +144,8 @@ async function getMarginOfSafety(args: JsonRecord): Promise<ToolExecutionResult>
     summary: `Margin of safety: ${signed(result.marginOfSafety)} (${result.status}).`,
     status: result.status,
     governingMargin: result.marginOfSafety,
-    data: result as unknown as JsonRecord,
+    // applied is a stress or a load; say which, so nothing compares a load with an FEA stress.
+    data: { ...(result as unknown as JsonRecord), applied_quantity: asNumber(args.applied_load) !== undefined ? 'load' : 'stress' },
     calculationSteps,
   };
 }

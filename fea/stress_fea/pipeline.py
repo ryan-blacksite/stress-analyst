@@ -300,7 +300,9 @@ def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None, repo
     sigma = final["peak_von_mises_evaluated_psi"]
     governing = {"psi": sigma, "source": "peak von Mises outside the support zone", "location_in": final["peak_location_in"]}
     bending = next((c for c in checks if c["check"] == "bending stress at station"), None)
-    if bending and "tip_deflection" in spec.get("hand_check", {}):
+    # The statics scaling puts the fixed root at x = 0, which only the straight-cantilever templates guarantee; a STEP part
+    # keeps the peak outside the support zone.
+    if bending and "tip_deflection" in spec.get("hand_check", {}) and spec["geometry"]["source"] == "template":
         check = spec["hand_check"]
         force = abs(float(total_load[AXES[check["load_axis"]]]))
         ratio = root_moment(check, force) / station_moment(check, force, check["station"])
