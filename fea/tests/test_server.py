@@ -10,6 +10,7 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 
+from stress_fea import LOCAL_SERVICE_NAME, PIPELINE_VERSION
 from stress_fea.server import Handler, origin_allowed
 
 SITE = "https://stress-analyst.vercel.app"
@@ -46,7 +47,10 @@ class ServerOriginTests(unittest.TestCase):
         res, data = self.request("GET", "/health", {"Origin": SITE})
         self.assertEqual(res.status, 200)
         self.assertEqual(res.getheader("Access-Control-Allow-Origin"), SITE)
-        self.assertTrue(json.loads(data)["ok"])
+        health = json.loads(data)
+        self.assertTrue(health["ok"])
+        self.assertEqual(health["service"], LOCAL_SERVICE_NAME)
+        self.assertEqual(health["version"], PIPELINE_VERSION)
 
     def test_other_websites_are_refused(self) -> None:
         res, _ = self.request("GET", "/health", {"Origin": "https://example.com"})

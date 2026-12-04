@@ -1,10 +1,11 @@
 /**
  * Purpose: talk to the Stress Analyst local solver, the program on the user's own PC that runs FEA for free.
  * Owns: checkLocalSolver() (is it running?) and runOnLocalSolver(spec) (run one job and return the pipeline's reply).
- * Notes: The solver listens on 127.0.0.1:8765 only and accepts this site's origin, so the browser calls it directly;
+ * Notes: The solver listens on 127.0.0.1:18765 only and accepts this site's origin, so the browser calls it directly;
  *   nothing about the run goes through our server except the reply the page hands back to the analyst.
  */
-export const LOCAL_SOLVER_URL = 'http://127.0.0.1:8765';
+export const LOCAL_SOLVER_URL = 'http://127.0.0.1:18765';
+export const LOCAL_SOLVER_SERVICE = 'stress-analyst-solver';
 export const LOCAL_SOLVER_DOWNLOAD_URL =
   'https://github.com/ryan-blacksite/stress-analyst/releases/download/local-solver/StressAnalystSolver.exe';
 
@@ -32,8 +33,18 @@ export async function checkLocalSolver(): Promise<LocalSolverStatus> {
   try {
     const res = await fetch(`${LOCAL_SOLVER_URL}/health`, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
     if (!res.ok) return { running: false, unreachable: true };
-    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; pipeline?: string };
-    return { running: body.ok === true, version: body.pipeline, unreachable: body.ok !== true };
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      service?: string;
+      version?: string;
+      pipeline?: string;
+    };
+    const running = body.ok === true && body.service === LOCAL_SOLVER_SERVICE;
+    return {
+      running,
+      version: body.version ?? body.pipeline,
+      unreachable: !running && body.ok !== true,
+    };
   } catch {
     return { running: false, unreachable: true };
   }

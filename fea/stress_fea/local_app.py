@@ -1,19 +1,22 @@
 """
 Purpose: the Stress Analyst local solver, the program a user double-clicks on their own PC so FEA runs there for free.
 Owns: main(), which finds the bundled CalculiX, picks a runs folder in the user's profile, checks the port, and serves the
-  pipeline on 127.0.0.1:8765 for the Stress Analyst page to call from the browser.
+  pipeline on 127.0.0.1:18765 for the Stress Analyst page to call from the browser.
 Notes: binds to loopback only, so nothing outside the PC can reach it, and the server's origin check keeps other websites
   out. In the Windows build (PyInstaller, fea/windows/), ccx.exe and its DLLs sit in a "ccx" folder next to the code.
 """
 from __future__ import annotations
 
+import json
 import os
 import socket
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 LOCAL_HOST = "127.0.0.1"
-LOCAL_PORT = 8765
+LOCAL_PORT = 18765
 SITE_URL = "https://stress-analyst.vercel.app"
 
 
@@ -31,6 +34,27 @@ def _port_in_use(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.5)
         return sock.connect_ex((LOCAL_HOST, port)) == 0
+
+
+def _health_on_port(port: int) -> dict | None:
+    try:
+        with urllib.request.urlopen(f"http://{LOCAL_HOST}:{port}/health", timeout=1) as res:
+            if res.status != 200:
+                return None
+            body = json.loads(res.read())
+            return body if isinstance(body, dict) else None
+    except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
+        return None
+
+
+def _port_status(port: int, service_name: str) -> str:
+    """Return 'free', 'solver', or 'other'."""
+    if not _port_in_use(port):
+        return "free"
+    health = _health_on_port(port)
+    if health and health.get("service") == service_name:
+        return "solver"
+    return "other"
 
 
 def _pause() -> None:
@@ -52,14 +76,26 @@ def main() -> int:
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     port = int(os.environ.get("FEA_PORT", LOCAL_PORT))
 
-    if _port_in_use(port):
-        print(f"The Stress Analyst local solver is already running (port {port} is in use). You can close this window.")
-        _pause()
-        return 0
-
-    from . import PIPELINE_VERSION
+    from . import LOCAL_SERVICE_NAME, PIPELINE_VERSION
     from .server import serve
     from .solver import SolverError, ccx_version
+
+    match _port_status(port, LOCAL_SERVICE_NAME):
+        case "solver":
+            print(
+                f"The Stress Analyst local solver is already running (port {port} is in use). You can close this window."
+            )
+            _pause()
+            return 0
+        case "other":
+            print(
+                f"Port {port} is already in use by another program, not the Stress Analyst local solver.\n"
+                f"Close that program or set FEA_PORT to a different port, then try again."
+            )
+            _pause()
+            return 1
+        case "free":
+            pass
 
     try:
         solver = ccx_version()

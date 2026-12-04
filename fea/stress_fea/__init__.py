@@ -6,3 +6,4 @@ and calls run_fea; everything from the spec to the margins-of-safety report happ
 """
 
 PIPELINE_VERSION = "0.1.0"
+LOCAL_SERVICE_NAME = "stress-analyst-solver"

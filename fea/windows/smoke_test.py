@@ -11,7 +11,11 @@ import time
 import urllib.request
 from pathlib import Path
 
-URL = "http://127.0.0.1:8765"
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from stress_fea import LOCAL_SERVICE_NAME  # noqa: E402
+
+URL = "http://127.0.0.1:18765"
 SITE = "https://stress-analyst.vercel.app"
 
 
@@ -22,7 +26,10 @@ def main(exe: str) -> int:
         for _ in range(120):
             try:
                 with urllib.request.urlopen(urllib.request.Request(f"{URL}/health", headers={"Origin": SITE}), timeout=2) as res:
-                    print("health:", res.read().decode(), "allow-origin:", res.headers.get("Access-Control-Allow-Origin"))
+                    health = json.loads(res.read())
+                    if health.get("service") != LOCAL_SERVICE_NAME:
+                        raise SystemExit(f"/health has wrong service identity: {health!r}")
+                    print("health:", health, "allow-origin:", res.headers.get("Access-Control-Allow-Origin"))
                     break
             except OSError:
                 if proc.poll() is not None:
