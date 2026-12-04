@@ -63,18 +63,30 @@ def _classify(margin: float) -> str:
     return "PASS"
 
 
+def _step_file_source(geometry: dict, inputs_dir: Path | None) -> Path:
+    if inputs_dir is None:
+        raise PipelineError("This run has no inputs folder, so step_file can't be read; send step_base64 instead.")
+    source = (inputs_dir / geometry["step_file"]).resolve()
+    if source.parent != inputs_dir.resolve() or not source.is_file():
+        raise PipelineError(f"STEP file {geometry['step_file']} is not in the inputs folder.")
+    return source
+
+
+def _geometry_digest(geometry: dict, inputs_dir: Path | None) -> str:
+    """A step_file is named in the spec but its contents are not, so the run ID hashes the file itself; a revised part
+    under the same name gets a new run instead of overwriting the old one."""
+    if geometry["source"] != "template" and "step_file" in geometry:
+        return hashlib.sha256(_step_file_source(geometry, inputs_dir).read_bytes()).hexdigest()
+    return ""
+
+
 def _resolve_step(spec: dict, run_dir: Path, inputs_dir: Path | None) -> Path:
     geometry = spec["geometry"]
     target = run_dir / "geometry.step"
     if geometry["source"] == "template":
         build_template_step(geometry["template"], geometry["params"], target)
     elif "step_file" in geometry:
-        if inputs_dir is None:
-            raise PipelineError("This run has no inputs folder, so step_file can't be read; send step_base64 instead.")
-        source = (inputs_dir / geometry["step_file"]).resolve()
-        if source.parent != inputs_dir.resolve() or not source.is_file():
-            raise PipelineError(f"STEP file {geometry['step_file']} is not in the inputs folder.")
-        shutil.copyfile(source, target)
+        shutil.copyfile(_step_file_source(geometry, inputs_dir), target)
     else:
         try:
             data = base64.b64decode(geometry["step_base64"], validate=True)
@@ -161,6 +173,10 @@ def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None) -> d
     template = geometry.get("template") if geometry["source"] == "template" else None
     defaults = template_defaults(template, geometry["params"]) if template else None
 
+    for number, load in enumerate(spec["loads"], start=1):
+        if not any(load["total_lbf"]):
+            raise PipelineError(f"Load {number} has zero force; give it a force or leave it out.")
+
     assumptions: list[str] = []
     supports = defaults["supports"] if spec["supports"] == "template_default" else spec["supports"]
     for support in supports:
@@ -177,14 +193,15 @@ def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None) -> d
         spec["mesh"].setdefault("initial_size_in", defaults["initial_size_in"])
         spec["evaluation"].setdefault("exclude_near_supports_in", defaults["exclude_near_supports_in"])
         if "hand_check" not in spec:
-            check, reason = hand_check_for(template, geometry["params"], spec["loads"])
+            check, reason = hand_check_for(template, geometry["params"], spec["loads"], supports)
             if check:
                 spec["hand_check"] = check
             else:
                 assumptions.append(f"No hand check was run: {reason}.")
 
     versions = {"pipeline": PIPELINE_VERSION, "gmsh": gmsh_version(), "solver": ccx_version()}
-    run_id = hashlib.sha256((canonical_json(spec) + canonical_json(versions)).encode()).hexdigest()[:16]
+    identity = canonical_json(spec) + canonical_json(versions) + _geometry_digest(geometry, inputs_dir)
+    run_id = hashlib.sha256(identity.encode()).hexdigest()[:16]
     run_dir = Path(runs_dir) / run_id
     if run_dir.exists():
         shutil.rmtree(run_dir)
@@ -216,6 +233,11 @@ def run_fea(raw_spec: dict, runs_dir: Path, inputs_dir: Path | None = None) -> d
             history.append({"level": level, "target_size_in": size, "nodes": result["mesh"].node_count, "skipped": "over max_nodes"})
             break
         summary = result["summary"]
+        if summary["peak_von_mises_evaluated_psi"] <= 0 or summary["max_displacement_in"] <= 0:
+            raise PipelineError(
+                "The loads produce no stress or displacement in the part (they cancel out or act only on the supports), "
+                "so there is nothing to check."
+            )
         if current is not None:
             prev = current["summary"]
             summary["stress_change"] = abs(summary["peak_von_mises_evaluated_psi"] / prev["peak_von_mises_evaluated_psi"] - 1)
