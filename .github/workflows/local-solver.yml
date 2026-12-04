@@ -1,14 +1,15 @@
-# Builds StressAnalystSolver.exe, the free local FEA solver users run on their own Windows PC (fea/windows/), and checks it
-# by running the cantilever benchmark through the built program. On main it replaces the file on the "local-solver"
+# Builds StressAnalystSolver.exe, the free local FEA solver users run on their own Windows PC (fea/windows/), with the
+# Stress Analyst page inside it, and checks the built program end to end: it serves the page, passes the chat through to
+# the live site, and runs the cantilever benchmark. On main it replaces the file on the "local-solver"
 # release, which is where the Stress Analyst page's "Install local solver" link points.
 name: Local solver (Windows)
 
 on:
   pull_request:
-    paths: ['fea/**', '.github/workflows/local-solver.yml']
+    paths: ['fea/**', 'src/**', 'public/**', 'index.html', 'package*.json', 'vite.config.*', '.github/workflows/local-solver.yml']
   push:
     branches: [main]
-    paths: ['fea/**', '.github/workflows/local-solver.yml']
+    paths: ['fea/**', 'src/**', 'public/**', 'index.html', 'package*.json', 'vite.config.*', '.github/workflows/local-solver.yml']
   workflow_dispatch:
 
 concurrency:
@@ -28,6 +29,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build the Stress Analyst page
+        run: npm ci && npm run build
+
       - uses: conda-incubator/setup-miniconda@v3
         with:
           miniforge-version: latest
@@ -37,7 +46,7 @@ jobs:
       - name: Build StressAnalystSolver.exe
         run: python fea/windows/build.py
 
-      - name: Run the cantilever benchmark through the built program
+      - name: Check the built program end to end (page, chat pass-through, cantilever benchmark)
         run: python fea/windows/smoke_test.py fea/windows/dist/StressAnalystSolver.exe
 
       - uses: actions/upload-artifact@v4
@@ -64,6 +73,6 @@ jobs:
         run: |
           if ! gh release view local-solver >/dev/null 2>&1; then
             gh release create local-solver --title "Stress Analyst local solver" --latest=false \
-              --notes "Download StressAnalystSolver.exe, double-click it, and leave its window open while you use FEA on the Stress Analyst site. Windows may warn about an unrecognized app the first time: choose More info, then Run anyway."
+              --notes "Download StressAnalystSolver.exe and double-click it. It opens Stress Analyst in your browser at http://127.0.0.1:18765, where FEA runs on your PC. Leave its window open while you use it. Windows may warn about an unrecognized app the first time: choose More info, then Run anyway."
           fi
           gh release upload local-solver StressAnalystSolver.exe --clobber

@@ -3,8 +3,19 @@
  * Owns: checkLocalSolver() (is it running?) and runOnLocalSolver(spec) (run one job and return the pipeline's reply).
  * Notes: The solver listens on 127.0.0.1:18765 only and accepts this site's origin, so the browser calls it directly;
  *   nothing about the run goes through our server except the reply the page hands back to the analyst.
+ *   The solver also serves this page itself at http://127.0.0.1:18765 and opens it when started. Opened that way, the page
+ *   reaches the solver on its own origin, so Chrome/Edge have no local-network permission to ask for.
  */
-export const LOCAL_SOLVER_URL = 'http://127.0.0.1:18765';
+export const LOCAL_SOLVER_ORIGIN = 'http://127.0.0.1:18765';
+
+/** True when this page is the copy the local solver serves. */
+export function servedByLocalSolver(): boolean {
+  if (typeof window === 'undefined') return false;
+  const { hostname, port } = window.location;
+  return (hostname === '127.0.0.1' || hostname === 'localhost') && port === '18765';
+}
+
+export const LOCAL_SOLVER_URL = servedByLocalSolver() ? '' : LOCAL_SOLVER_ORIGIN;
 export const LOCAL_SOLVER_SERVICE = 'stress-analyst-solver';
 export const LOCAL_SOLVER_DOWNLOAD_URL =
   'https://github.com/ryan-blacksite/stress-analyst/releases/download/local-solver/StressAnalystSolver.exe';
@@ -21,11 +32,12 @@ export interface LocalSolverStatus {
 
 export function formatLocalSolverHelpMarkdown(): string {
   return (
-    '**Local FEA solver not reachable.** FEA runs on your PC with '
-    + `[StressAnalystSolver.exe](${LOCAL_SOLVER_DOWNLOAD_URL}). `
-    + 'Download it, open it, leave the window open, then try again. '
-    + 'If it is already running, allow **local network access** when the browser asks '
-    + '(Chrome/Edge block https pages from talking to 127.0.0.1 without that permission).'
+    servedByLocalSolver()
+      ? '**The local FEA solver stopped.** Open StressAnalystSolver.exe again, leave its window open, then try again.'
+      : '**Local FEA solver not reachable.** FEA runs on your PC with '
+        + `[StressAnalystSolver.exe](${LOCAL_SOLVER_DOWNLOAD_URL}). `
+        + 'Download it and open it. It opens Stress Analyst in your browser at '
+        + `[${LOCAL_SOLVER_ORIGIN}](${LOCAL_SOLVER_ORIGIN}/), where FEA works. Leave its window open while you use it.`
   );
 }
 

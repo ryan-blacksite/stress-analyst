@@ -4,6 +4,8 @@ Owns: finding CalculiX (ccx.exe) and the gmsh DLL in the build environment, copy
   PyInstaller in one-file mode.
 Notes: run on Windows inside the conda environment from environment.yml (CI: .github/workflows/local-solver.yml).
   Output: fea/windows/dist/StressAnalystSolver.exe. DLLs that live in the Windows system folders are left to Windows.
+  The built Stress Analyst page (dist/ at the repo root, from `npm run build`) goes in as a "web" folder, so the program
+  serves the page itself; the build stops if it is missing.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ import pefile
 
 HERE = Path(__file__).resolve().parent
 FEA = HERE.parent
+WEB = FEA.parent / "dist"
 STAGE = HERE / "stage"
 PREFIX = Path(sys.prefix)
 SEARCH_DIRS = [PREFIX / "Library" / "bin", PREFIX / "Library" / "mingw-w64" / "bin", PREFIX / "bin", PREFIX, PREFIX / "DLLs"]
@@ -92,6 +95,9 @@ def dll_closure(binary: Path) -> list[Path]:
 
 
 def main() -> int:
+    if not (WEB / "index.html").is_file():
+        print(f"The built page is missing ({WEB / 'index.html'}). Run `npm run build` at the repo root first.")
+        return 1
     if STAGE.exists():
         shutil.rmtree(STAGE)
     (STAGE / "ccx").mkdir(parents=True)
@@ -127,6 +133,7 @@ def main() -> int:
         "--add-data", f"{FEA / 'stress_fea' / 'job_spec.schema.json'}{sep}stress_fea",
         "--add-data", f"{FEA / 'stress_fea' / 'materials.json'}{sep}stress_fea",
         "--add-binary", f"{STAGE / 'ccx'}{sep}ccx",
+        "--add-data", f"{WEB}{sep}web",
     ]
     for dll in gmsh_dlls:
         args += ["--add-binary", f"{dll}{sep}."]

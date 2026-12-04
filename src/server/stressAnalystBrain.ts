@@ -47,7 +47,8 @@ function localSolverPromptNote(options: LoopOptions): string {
   }
   return (
     '\nLOCAL FEA SOLVER: StressAnalystSolver.exe is not reachable on the user\'s computer right now.'
-    + ` If they need FEA, tell them to download and open ${LOCAL_SOLVER_DOWNLOAD_URL}, leave the window open, and try again.`
+    + ` If they need FEA, tell them to download and open ${LOCAL_SOLVER_DOWNLOAD_URL}. It opens Stress Analyst at`
+    + ' http://127.0.0.1:18765 in their browser; they leave its window open and ask again on that page.'
     + ' Do not respond with flagged_for_review only because the local solver is offline; explain the install step instead.'
     + ' Hand calculations and handbook checks can still run without the solver.'
   );
