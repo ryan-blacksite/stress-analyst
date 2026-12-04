@@ -4,7 +4,13 @@ import type {
   ReportStepStatus,
   StressToolExecution,
 } from '../types';
-import { checkLocalSolver, runOnLocalSolver } from './localSolver';
+import {
+  listStoredAnalyses,
+  readStoredAnalysis,
+  responseLooksLikeHtml,
+  saveStoredAnalysis,
+} from './analysisStorage';
+import { checkLocalSolver, formatLocalSolverHelpMarkdown, runOnLocalSolver } from './localSolver';
 
 const API_URL: string = import.meta.env.VITE_API_URL ?? '';
 const API_BEARER_TOKEN: string = import.meta.env.VITE_API_BEARER_TOKEN ?? '';
@@ -347,18 +353,7 @@ function resolveWorkspaceId(workspaceId?: string): string {
   return workspaceId ?? WORKSPACE_ID;
 }
 
-export async function listAnalysisFiles(workspaceId?: string): Promise<StressWorkspaceFile[]> {
-  const id = resolveWorkspaceId(workspaceId);
-  const res = await fetch(
-    url(`${STRESS_ANALYST_BASE}/workspaces/${encodeURIComponent(id)}/files`),
-    { headers: authHeaders() },
-  );
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Failed to list files: ${res.status} ${text || res.statusText}`);
-  }
-  const payload = (await res.json()) as { files?: Array<{ path: string; size: number }> };
-  const files = payload.files ?? [];
+function mapAnalysisFiles(files: Array<{ path: string; size: number }>): StressWorkspaceFile[] {
   return files
     .filter((f) => f.path.startsWith(`${ANALYSIS_FOLDER}/`))
     .map((f) => ({ path: f.path, size: f.size, ...parseAnalysisFilename(f.path) }))
@@ -369,18 +364,54 @@ export async function listAnalysisFiles(workspaceId?: string): Promise<StressWor
     });
 }
 
+async function tryListFromServer(workspaceId: string): Promise<StressWorkspaceFile[] | null> {
+  try {
+    const res = await fetch(
+      url(`${STRESS_ANALYST_BASE}/workspaces/${encodeURIComponent(workspaceId)}/files`),
+      { headers: authHeaders() },
+    );
+    const text = await res.text().catch(() => '');
+    if (!res.ok || responseLooksLikeHtml(res, text)) return null;
+    try {
+      const payload = JSON.parse(text) as { files?: Array<{ path: string; size: number }> };
+      return mapAnalysisFiles(payload.files ?? []);
+    } catch {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+export async function listAnalysisFiles(workspaceId?: string): Promise<StressWorkspaceFile[]> {
+  const id = resolveWorkspaceId(workspaceId);
+  const remote = await tryListFromServer(id);
+  if (remote) return remote;
+  return listStoredAnalyses((path) => parseAnalysisFilename(path));
+}
+
 export async function readAnalysisFile(path: string, workspaceId?: string): Promise<string> {
   const id = resolveWorkspaceId(workspaceId);
   const params = new URLSearchParams({ path });
-  const res = await fetch(
-    url(`${STRESS_ANALYST_BASE}/workspaces/${encodeURIComponent(id)}/file?${params.toString()}`),
-    { headers: authHeaders() },
-  );
-  if (!res.ok) {
+  try {
+    const res = await fetch(
+      url(`${STRESS_ANALYST_BASE}/workspaces/${encodeURIComponent(id)}/file?${params.toString()}`),
+      { headers: authHeaders() },
+    );
     const text = await res.text().catch(() => '');
-    throw new Error(`Failed to read file: ${res.status} ${text || res.statusText}`);
+    if (res.ok && !responseLooksLikeHtml(res, text)) return text;
+    try {
+      return readStoredAnalysis(path);
+    } catch {
+      throw new Error(`Failed to read file: ${res.status} ${text.slice(0, 120) || res.statusText}`);
+    }
+  } catch (error) {
+    try {
+      return readStoredAnalysis(path);
+    } catch {
+      throw error instanceof Error ? error : new Error(String(error));
+    }
   }
-  return res.text();
 }
 
 export async function saveAnalysisFile(
@@ -392,20 +423,62 @@ export async function saveAnalysisFile(
   const form = new FormData();
   form.append('file', new Blob([content], { type: 'application/json' }), filename);
   form.append('folder', ANALYSIS_FOLDER);
-  const res = await fetch(
-    url(`${STRESS_ANALYST_BASE}/workspaces/${encodeURIComponent(id)}/files/upload`),
-    { method: 'POST', headers: authHeaders(), body: form },
-  );
-  if (!res.ok) {
+  try {
+    const res = await fetch(
+      url(`${STRESS_ANALYST_BASE}/workspaces/${encodeURIComponent(id)}/files/upload`),
+      { method: 'POST', headers: authHeaders(), body: form },
+    );
     const text = await res.text().catch(() => '');
-    throw new Error(`Failed to save file: ${res.status} ${text || res.statusText}`);
+    if (res.ok && !responseLooksLikeHtml(res, text)) {
+      try {
+        const payload = JSON.parse(text) as { file: { path: string; size: number } };
+        return {
+          path: payload.file.path,
+          size: payload.file.size,
+          ...parseAnalysisFilename(payload.file.path),
+        };
+      } catch {
+        // Fall through to device storage.
+      }
+    }
+  } catch {
+    // Fall through to device storage.
   }
-  const payload = (await res.json()) as { file: { path: string; size: number } };
-  return {
-    path: payload.file.path,
-    size: payload.file.size,
-    ...parseAnalysisFilename(payload.file.path),
-  };
+  const path = `${ANALYSIS_FOLDER}/${filename}`;
+  const saved = saveStoredAnalysis(path, content);
+  return { ...saved, ...parseAnalysisFilename(path) };
+}
+
+function executionNeedsLocalSolver(execution: StressToolExecution): boolean {
+  const parsed = execution.resultParsed;
+  if (!parsed || parsed.toolName !== 'run_fea') return false;
+  const data = parsed.data && typeof parsed.data === 'object'
+    ? (parsed.data as Record<string, unknown>)
+    : undefined;
+  const err = data?.error;
+  if (err === 'local solver not running') return true;
+  const summary = typeof parsed.summary === 'string' ? parsed.summary : '';
+  return summary.includes('StressAnalystSolver.exe') || summary.includes('local solver');
+}
+
+function applyLocalSolverGuidance(
+  result: StressChatResult,
+  solverRunning: boolean,
+): StressChatResult {
+  if (solverRunning) {
+    const solverFailed = result.toolExecutions?.some((execution) => {
+      const raw = execution.resultRaw ?? '';
+      return raw.includes('localSolverUnreachable') || raw.includes('local solver stopped answering');
+    });
+    if (solverFailed) {
+      return { ...result, content: formatLocalSolverHelpMarkdown() };
+    }
+    return result;
+  }
+  if (result.toolExecutions?.some(executionNeedsLocalSolver)) {
+    return { ...result, content: formatLocalSolverHelpMarkdown() };
+  }
+  return result;
 }
 
 export async function sendChatMessage(
@@ -428,7 +501,8 @@ export async function sendChatMessage(
     onPlanReady,
     onStepStatus,
   };
-  const localFea = (await checkLocalSolver()).running;
+  const solverStatus = await checkLocalSolver();
+  const localFea = solverStatus.running;
   let result = await postStressChat({ ...baseBody, localFea });
   // The analyst asked for an FEA run on this PC: run it on the local solver and send the turn again with the reply.
   const earlierExecutions: StressToolExecution[] = [];
@@ -442,14 +516,20 @@ export async function sendChatMessage(
     result = { ...result, toolExecutions: [...earlierExecutions, ...(result.toolExecutions ?? [])] };
   }
 
+  result = applyLocalSolverGuidance(result, localFea);
+
   if (result.conversationId) {
     activeConversationId = result.conversationId;
   }
 
+  const content = result.content.trim()
+    || (result.localToolRequest && !localFea ? formatLocalSolverHelpMarkdown() : '')
+    || 'No response returned from stress analyst.';
+
   return {
     id: result.messageId ?? `assistant-${Date.now().toString(36)}`,
     role: 'assistant',
-    content: result.content || 'No response returned from stress analyst.',
+    content,
     timestamp: new Date().toISOString(),
     toolExecutions: result.toolExecutions,
   };

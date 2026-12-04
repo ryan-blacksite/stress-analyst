@@ -37,8 +37,9 @@ test('checkAccess refuses when no code is configured and when the code is wrong'
 });
 
 test('a flagged run tells the user it needs an engineer instead of returning nothing', () => {
-  const reply = replyFromResponse({ type: 'flagged_for_review', question: 'q', timestamp: 't' });
+  const reply = replyFromResponse({ type: 'flagged_for_review', question: 'buckling on hidden clip', timestamp: 't' });
   assert.match(reply.content, /stress engineer/);
+  assert.match(reply.content, /buckling on hidden clip/);
   assert.deepEqual(reply.toolExecutions, []);
 });
 
