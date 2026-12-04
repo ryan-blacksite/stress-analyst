@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 
 import { checkAccess, createChatHttpHandler, parseChatBody, replyFromResponse, toClientExecution } from './chatHandler.ts';
-import type { ChatMessage, StressAnalystResponse } from './types.ts';
+import type { ChatMessage, LoopOptions, StressAnalystResponse } from './types.ts';
 
 test('parseChatBody keeps only user and assistant turns and requires a message', () => {
   assert.deepEqual(parseChatBody({}), { ok: false, error: 'message is required.' });
@@ -60,7 +60,7 @@ test('per-mode checks, governing mode and component reach the fields the report 
 });
 
 async function withServer(
-  loop: (messages: ChatMessage[]) => Promise<StressAnalystResponse>,
+  loop: (messages: ChatMessage[], options: LoopOptions) => Promise<StressAnalystResponse>,
   run: (base: string) => Promise<void>,
 ) {
   const server = createServer(createChatHttpHandler({ loop, accessCode: () => 'secret' }));
@@ -128,4 +128,62 @@ test('an analyst failure reaches the page as an error event, not a hung request'
       assert.match(text, /data: \[DONE\]/);
     },
   );
+});
+
+test('parseChatBody passes the local solver flag and a well-formed local result, and refuses a malformed one', () => {
+  const parsed = parseChatBody({
+    message: 'run it',
+    localFea: true,
+    localToolResult: { toolName: 'run_fea', args: { name: 'beam' }, reply: { results: { valid: true } } },
+  });
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.body.localFea, true);
+    assert.deepEqual(parsed.body.localToolResult, {
+      toolName: 'run_fea', args: { name: 'beam' }, reply: { results: { valid: true } }, priorTools: [],
+    });
+  }
+  assert.equal(parseChatBody({ message: 'x', localToolResult: { toolName: 'rm', args: {}, reply: {} } }).ok, false);
+  assert.equal(parseChatBody({ message: 'x', localToolResult: 'nope' }).ok, false);
+  const withPrior = parseChatBody({
+    message: 'x',
+    localToolResult: {
+      toolName: 'run_fea', args: {}, reply: {},
+      priorTools: [{ name: 'get_material_properties', args: { material: '7075-T6' }, result: { summary: 'Ftu 83 ksi' } }],
+    },
+  });
+  assert.equal(withPrior.ok && withPrior.body.localToolResult?.priorTools?.[0]?.name, 'get_material_properties');
+  assert.equal(parseChatBody({ message: 'x', localToolResult: { toolName: 'run_fea', args: {}, reply: {}, priorTools: [1] } }).ok, false);
+});
+
+test('a run_fea for the local solver reaches the page as a localToolRequest with no answer text', async () => {
+  let seenOptions: unknown;
+  await withServer(
+    async (_messages, options) => {
+      seenOptions = options;
+      return {
+        type: 'local_tool_request', toolName: 'run_fea', args: { name: 'beam' }, toolExecutions: [],
+        priorTools: [{ name: 'get_material_properties', args: { material: '7075-T6' }, result: { summary: 'Ftu 83 ksi' } }],
+      };
+    },
+    async (base) => {
+      const res = await fetch(`${base}/api/stress-analyst/chat`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer secret' },
+        body: JSON.stringify({ message: 'run it', localFea: true }),
+      });
+      const payloads = (await res.text())
+        .split('\n\n')
+        .filter((block) => block.startsWith('data: ') && !block.includes('[DONE]'))
+        .map((block) => JSON.parse(block.slice(6)));
+      assert.deepEqual(payloads, [{
+        localToolRequest: {
+          toolName: 'run_fea',
+          args: { name: 'beam' },
+          priorTools: [{ name: 'get_material_properties', args: { material: '7075-T6' }, result: { summary: 'Ftu 83 ksi' } }],
+        },
+      }]);
+    },
+  );
+  assert.deepEqual(seenOptions, { localFea: true });
 });

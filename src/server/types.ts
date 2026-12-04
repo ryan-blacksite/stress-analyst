@@ -137,4 +137,35 @@ export interface StressAnalystAnswer {
   knowledgeContext?: RetrievedKnowledge;
 }
 
-export type StressAnalystResponse = StressAnalystAnswer | FlaggedForReview;
+/** The model asked for an FEA run that the user's own PC must do: the page runs it on the local solver and sends the reply back. */
+export interface LocalToolRequest {
+  type: 'local_tool_request';
+  toolName: 'run_fea';
+  args: Record<string, unknown>;
+  toolExecutions: ToolExecutionResult[];
+  /** Tool calls already answered this turn, which the page sends back so the model keeps their results. */
+  priorTools: PriorToolCall[];
+}
+
+export interface PriorToolCall {
+  name: string;
+  args: Record<string, unknown>;
+  result: Record<string, unknown>;
+}
+
+/** A local solver's reply to an earlier LocalToolRequest, sent back with the same chat turn. */
+export interface LocalToolResult {
+  toolName: 'run_fea';
+  args: Record<string, unknown>;
+  reply: Record<string, unknown>;
+  priorTools?: PriorToolCall[];
+}
+
+export interface LoopOptions {
+  /** The page found the local solver running on the user's PC, so run_fea goes there. */
+  localFea?: boolean;
+  /** The local solver's answer to the run_fea call the previous leg of this turn asked for. */
+  localToolResult?: LocalToolResult;
+}
+
+export type StressAnalystResponse = StressAnalystAnswer | FlaggedForReview | LocalToolRequest;

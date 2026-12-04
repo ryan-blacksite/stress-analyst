@@ -18,8 +18,8 @@ python3 -m unittest discover -s tests                              # benchmark, 
 docker build -t stress-fea . && docker run --rm -p 8080:8080 -e FEA_SERVICE_TOKEN=... stress-fea
 ```
 
-The Stress Analyst server reaches the container through `FEA_SERVICE_URL` (and `FEA_SERVICE_TOKEN`). Without it, `run_fea`
-tells the model no analysis ran.
+The normal setup is the local solver below: FEA runs on the user's own PC. `FEA_SERVICE_URL` (and `FEA_SERVICE_TOKEN`) on
+the Stress Analyst server is only for a self-hosted container; with it set, `run_fea` goes there instead.
 
 ## Job spec
 
@@ -58,8 +58,18 @@ Synthetic geometry only. No program geometry or loads go in here.
 Code_Aster (nonlinear, contact, fatigue), Elmer (thermal), MYSTRAN (modal and buckling), more part templates, and
 temperature-dependent allowables from our own data.
 
-## Hosting for free (Hugging Face Space)
-The service runs on a free Hugging Face Space (Docker, CPU basic: 2 vCPU, 16 GB RAM, $0, no card). `.github/workflows/deploy-fea-space.yml` uploads this folder to the Space `<account>/stress-fea` whenever `fea/` changes on main, and prints the Space address in the run summary.
-1. Repo secrets: `HF_TOKEN` (a write token from the Hugging Face account) and `FEA_SERVICE_TOKEN` (any long random string). The workflow refuses to deploy without `FEA_SERVICE_TOKEN`.
-2. Vercel: `FEA_SERVICE_URL` = the Space address, and the same `FEA_SERVICE_TOKEN`.
-A free Space sleeps after 48 hours without use; the first run after that waits about a minute while it wakes, and the app retries through it. The Space's code is public; job inputs and results are not stored there, and every call needs the token (sent as `X-FEA-Token`).
+## Running it on your own PC (local solver)
+FEA runs on the user's computer, for free, with nothing hosted.
+1. Download [StressAnalystSolver.exe](https://github.com/ryan-blacksite/stress-analyst/releases/download/local-solver/StressAnalystSolver.exe)
+   (also linked as "Install local solver" at the top of the Stress Analyst page) and double-click it. Windows may warn about
+   an unrecognized app the first time: More info, then Run anyway. Leave its window open while you use FEA.
+2. The page sees it within 15 seconds ("Local solver running"). When the analyst calls `run_fea`, the chat endpoint hands the
+   job spec back to the page, the page posts it to the solver on `http://127.0.0.1:8765`, and sends the reply back so the
+   analyst can finish its answer. Results are also saved under `%LOCALAPPDATA%\StressAnalystSolver\runs`.
+
+The solver listens on 127.0.0.1 only, and only the Stress Analyst site (and localhost, for development) may call it from a
+browser. `python3 -m stress_fea local` starts the same thing from source on any OS.
+
+The program is built by `.github/workflows/local-solver.yml` on Windows (`fea/windows/build.py`: CalculiX from conda-forge,
+gmsh from PyPI, PyInstaller one-file), which runs the cantilever benchmark through the built program and, on main, replaces
+the file on the `local-solver` release.

@@ -2,6 +2,7 @@
 CLI for the SAF-529 FEA pipeline.
   python -m stress_fea run SPEC.json [--runs-dir DIR] [--inputs-dir DIR]   run one job spec and print the report
   python -m stress_fea serve [--port 8080]                                  HTTP service for the run_fea tool
+  python -m stress_fea local                                                the local solver the Stress Analyst page calls
 """
 from __future__ import annotations
 
@@ -24,7 +25,12 @@ def main(argv: list[str] | None = None) -> int:
     serve = sub.add_parser("serve")
     serve.add_argument("--host", default=os.environ.get("FEA_HOST", "127.0.0.1"))
     serve.add_argument("--port", type=int, default=int(os.environ.get("FEA_PORT", "8080")))
+    sub.add_parser("local")
     args = parser.parse_args(argv)
+
+    if args.command == "local":
+        from .local_app import main as local_main
+        return local_main()
 
     if args.command == "run":
         spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))

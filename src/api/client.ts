@@ -4,6 +4,7 @@ import type {
   ReportStepStatus,
   StressToolExecution,
 } from '../types';
+import { checkLocalSolver, runOnLocalSolver } from './localSolver';
 
 const API_URL: string = import.meta.env.VITE_API_URL ?? '';
 const API_BEARER_TOKEN: string = import.meta.env.VITE_API_BEARER_TOKEN ?? '';
@@ -60,7 +61,14 @@ interface StressStreamEvent {
   done?: boolean;
   error?: string;
   toolExecutions?: StressToolExecution[];
+  localToolRequest?: LocalToolRequest;
   [key: string]: unknown;
+}
+
+interface LocalToolRequest {
+  toolName: 'run_fea';
+  args: Record<string, unknown>;
+  priorTools?: Array<Record<string, unknown>>;
 }
 
 interface StressChatResult {
@@ -68,7 +76,11 @@ interface StressChatResult {
   messageId?: string;
   content: string;
   toolExecutions?: StressToolExecution[];
+  localToolRequest?: LocalToolRequest;
 }
+
+/** Each message may run at most this many FEA jobs on the local solver. */
+const MAX_LOCAL_RUNS = 3;
 
 interface ProgressiveToolResultEvent {
   __toolResult: true;
@@ -197,6 +209,8 @@ async function postStressChat(body: {
   conversationId?: string;
   workspaceId?: string;
   attachment?: MessageAttachment;
+  localFea?: boolean;
+  localToolResult?: LocalToolRequest & { reply: Record<string, unknown> };
   onToolResult?: (execution: StressToolExecution) => void;
   onPlanReady?: (plan: any) => void;
   onStepStatus?: (status: ReportStepStatus) => void;
@@ -228,6 +242,7 @@ async function postStressChat(body: {
   let conversationId = body.conversationId;
   let messageId: string | undefined;
   let toolExecutions: StressToolExecution[] | undefined;
+  let localToolRequest: LocalToolRequest | undefined;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -274,10 +289,18 @@ async function postStressChat(body: {
       if (Array.isArray(parsed.toolExecutions)) {
         toolExecutions = parsed.toolExecutions.map(normalizeExecution);
       }
+      const local = parsed.localToolRequest;
+      if (local && local.toolName === 'run_fea' && local.args && typeof local.args === 'object') {
+        localToolRequest = {
+          toolName: 'run_fea',
+          args: local.args,
+          priorTools: Array.isArray(local.priorTools) ? local.priorTools : [],
+        };
+      }
     }
   }
 
-  return { conversationId, messageId, content: content.trim(), toolExecutions };
+  return { conversationId, messageId, content: content.trim(), toolExecutions, localToolRequest };
 }
 
 export interface StressWorkspaceFile {
@@ -393,7 +416,7 @@ export async function sendChatMessage(
   onPlanReady?: (plan: any) => void,
   onStepStatus?: (status: ReportStepStatus) => void,
 ): Promise<ChatMessage> {
-  const result = await postStressChat({
+  const baseBody = {
     message,
     history: history
       .filter((entry) => entry.role === 'user' || entry.role === 'assistant')
@@ -404,7 +427,20 @@ export async function sendChatMessage(
     onToolResult,
     onPlanReady,
     onStepStatus,
-  });
+  };
+  const localFea = (await checkLocalSolver()).running;
+  let result = await postStressChat({ ...baseBody, localFea });
+  // The analyst asked for an FEA run on this PC: run it on the local solver and send the turn again with the reply.
+  const earlierExecutions: StressToolExecution[] = [];
+  for (let run = 0; result.localToolRequest && run < MAX_LOCAL_RUNS; run += 1) {
+    earlierExecutions.push(...(result.toolExecutions ?? []));
+    const { toolName, args, priorTools } = result.localToolRequest;
+    const reply = await runOnLocalSolver(args);
+    result = await postStressChat({ ...baseBody, localFea, localToolResult: { toolName, args, reply, priorTools } });
+  }
+  if (earlierExecutions.length) {
+    result = { ...result, toolExecutions: [...earlierExecutions, ...(result.toolExecutions ?? [])] };
+  }
 
   if (result.conversationId) {
     activeConversationId = result.conversationId;

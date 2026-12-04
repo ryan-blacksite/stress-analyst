@@ -1,15 +1,19 @@
 /**
  * Purpose: the run_fea tool (SAF-529). The model's only part in an FEA is to write a job spec and call this tool; the
- *   deterministic pipeline in fea/ (gmsh + CalculiX, running in its own container) does the analysis and writes the report.
- * Owns: RUN_FEA_TOOL_DEFINITION and runFea(args), which posts the job spec to the FEA service and returns its report.
- * Notes: FEA_SERVICE_URL points at the container (a free Hugging Face Space, see fea/README.md); FEA_SERVICE_TOKEN is sent
- *   in X-FEA-Token (the host's proxy may own Authorization) and as a bearer token. Nothing but the job spec is sent, and the
- *   service accepts nothing but a job spec. A free Space sleeps when idle and answers 502/503 while it wakes, so the call
- *   retries those within FEA_TIMEOUT_MS (default 240 s, inside the Vercel function's 300 s limit).
+ *   deterministic pipeline in fea/ (gmsh + CalculiX) does the analysis and writes the report.
+ * Owns: RUN_FEA_TOOL_DEFINITION; runFea(args), which posts the job spec to a server-side FEA service when FEA_SERVICE_URL
+ *   is set; and feaResultFromReply(), which turns the pipeline's reply into the tool result, whoever ran it.
+ * Notes: The normal setup is the local solver: the user runs StressAnalystSolver.exe on their own PC, the page sends the job
+ *   spec to it on 127.0.0.1 and hands the reply back (see stressAnalystBrain.ts and fea/README.md). FEA_SERVICE_URL is
+ *   only for a self-hosted solver; FEA_SERVICE_TOKEN is sent in X-FEA-Token and as a bearer token. A service that is still
+ *   starting answers 502/503, so the call retries those within FEA_TIMEOUT_MS (default 240 s).
  */
 import type { ToolDefinition, ToolExecutionResult } from './types';
 
 type JsonRecord = Record<string, unknown>;
+
+export const LOCAL_SOLVER_DOWNLOAD_URL =
+  'https://github.com/ryan-blacksite/stress-analyst/releases/download/local-solver/StressAnalystSolver.exe';
 
 const DEFAULT_FEA_TIMEOUT_MS = 240_000;
 const WAKE_RETRY_MS = 10_000;
@@ -87,7 +91,7 @@ export const RUN_FEA_TOOL_DEFINITION: ToolDefinition = {
   },
 };
 
-interface FeaServiceReply {
+export interface FeaServiceReply {
   results?: {
     verdict?: string;
     valid?: boolean;
@@ -107,9 +111,10 @@ export async function runFea(
   if (!baseUrl) {
     return {
       toolName: 'run_fea',
-      summary: 'The FEA service is not connected to this server yet (FEA_SERVICE_URL is not set), so no analysis ran.',
+      summary: 'No analysis ran: the Stress Analyst local solver is not running on this computer. Tell the user to download '
+        + 'and open StressAnalystSolver.exe (the "Install local solver" link on the page), leave its window open, and ask again.',
       status: 'INFO',
-      data: { error: 'FEA_SERVICE_URL is not set.' },
+      data: { error: 'local solver not running', download: LOCAL_SOLVER_DOWNLOAD_URL },
     };
   }
 
@@ -153,16 +158,22 @@ export async function runFea(
   }
 
   const reply = (await response.json().catch(() => ({}))) as FeaServiceReply;
-  if (!response.ok || !reply.results) {
+  return feaResultFromReply(reply, response.ok, response.status);
+}
+
+/** The tool result for a pipeline reply, from the server-side service or from the user's local solver. */
+export function feaResultFromReply(reply: FeaServiceReply, ok = true, httpStatus = 200): ToolExecutionResult {
+  if (!ok || !reply || typeof reply !== 'object' || !reply.results) {
+    const error = typeof reply?.error === 'string' ? reply.error : `service answered ${httpStatus}`;
     return {
       toolName: 'run_fea',
-      summary: `The FEA run did not complete: ${reply.error ?? `service answered ${response.status}`}`,
+      summary: `The FEA run did not complete: ${error}`,
       status: 'INFO',
-      data: { error: reply.error ?? `HTTP ${response.status}` },
+      data: { error },
     };
   }
 
-  const margins = reply.results.margins ?? [];
+  const margins = Array.isArray(reply.results.margins) ? reply.results.margins : [];
   const governing = margins.length ? margins.reduce((low, m) => (m.margin < low.margin ? m : low)) : undefined;
   return {
     toolName: 'run_fea',

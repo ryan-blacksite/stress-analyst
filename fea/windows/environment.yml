@@ -1,0 +1,21 @@
+# Build environment for the Windows local solver (fea/windows/build.py). CalculiX comes from conda-forge; the Python
+# packages match fea/requirements.txt; pefile comes with PyInstaller.
+name: stress-solver
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - calculix
+  # Win64 OpenBLAS libblas/liblapack import flang.dll + flangrti.dll, but conda does not install those
+  # runtimes, so a staged ccx folder cannot start. Netlib BLAS/LAPACK uses MSVC runtimes from Windows.
+  # (MKL would need mkl_rt.dll, which is huge and was the original reason to avoid it.)
+  - libblas=*=*netlib
+  - liblapack=*=*netlib
+  - pip
+  - pip:
+      - gmsh==4.13.1
+      - meshio==5.3.5
+      # numpy 2.3+ fails to import inside PyInstaller 6.11 ("cannot load module more than once per process").
+      - "numpy>=1.26,<2.3"
+      - "jsonschema>=4.10,<5"
+      - pyinstaller==6.11.1
