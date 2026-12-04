@@ -2,14 +2,25 @@
  * Purpose: the run_fea tool (SAF-529). The model's only part in an FEA is to write a job spec and call this tool; the
  *   deterministic pipeline in fea/ (gmsh + CalculiX, running in its own container) does the analysis and writes the report.
  * Owns: RUN_FEA_TOOL_DEFINITION and runFea(args), which posts the job spec to the FEA service and returns its report.
- * Notes: FEA_SERVICE_URL points at the container (e.g. http://stress-fea:8080); FEA_SERVICE_TOKEN is sent as a bearer token
- *   when set. Nothing but the job spec is sent, and the service accepts nothing but a job spec.
+ * Notes: FEA_SERVICE_URL points at the container (a free Hugging Face Space, see fea/README.md); FEA_SERVICE_TOKEN is sent
+ *   in X-FEA-Token (the host's proxy may own Authorization) and as a bearer token. Nothing but the job spec is sent, and the
+ *   service accepts nothing but a job spec. A free Space sleeps when idle and answers 502/503 while it wakes, so the call
+ *   retries those within FEA_TIMEOUT_MS (default 240 s, inside the Vercel function's 300 s limit).
  */
 import type { ToolDefinition, ToolExecutionResult } from './types';
 
 type JsonRecord = Record<string, unknown>;
 
-const FEA_TIMEOUT_MS = 15 * 60 * 1000;
+const DEFAULT_FEA_TIMEOUT_MS = 240_000;
+const WAKE_RETRY_MS = 10_000;
+const WAKING_STATUSES = new Set([502, 503, 504]);
+
+function feaTimeoutMs(): number {
+  const configured = Number(process.env.FEA_TIMEOUT_MS);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_FEA_TIMEOUT_MS;
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const FACE = {
   type: 'object',
@@ -87,7 +98,11 @@ interface FeaServiceReply {
   error?: string;
 }
 
-export async function runFea(args: JsonRecord, fetchImpl: typeof fetch = fetch): Promise<ToolExecutionResult> {
+export async function runFea(
+  args: JsonRecord,
+  fetchImpl: typeof fetch = fetch,
+  sleep: (ms: number) => Promise<void> = wait,
+): Promise<ToolExecutionResult> {
   const baseUrl = process.env.FEA_SERVICE_URL?.trim().replace(/\/+$/, '');
   if (!baseUrl) {
     return {
@@ -102,20 +117,36 @@ export async function runFea(args: JsonRecord, fetchImpl: typeof fetch = fetch):
   const token = process.env.FEA_SERVICE_TOKEN?.trim();
   if (token) {
     headers.Authorization = `Bearer ${token}`;
+    headers['X-FEA-Token'] = token;
   }
 
-  let response: Response;
-  try {
-    response = await fetchImpl(`${baseUrl}/run_fea`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(args),
-      signal: AbortSignal.timeout(FEA_TIMEOUT_MS),
-    });
-  } catch (error) {
+  const deadline = Date.now() + feaTimeoutMs();
+  let response: Response | undefined;
+  let lastError = '';
+  while (true) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    try {
+      response = await fetchImpl(`${baseUrl}/run_fea`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(args),
+        signal: AbortSignal.timeout(remaining),
+      });
+      if (!WAKING_STATUSES.has(response.status)) break;
+      lastError = `service answered ${response.status} while starting up`;
+    } catch (error) {
+      response = undefined;
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    if (deadline - Date.now() <= WAKE_RETRY_MS) break;
+    await sleep(WAKE_RETRY_MS);
+  }
+
+  if (!response || WAKING_STATUSES.has(response.status)) {
     return {
       toolName: 'run_fea',
-      summary: `The FEA service could not be reached: ${error instanceof Error ? error.message : String(error)}`,
+      summary: `The FEA service could not be reached: ${lastError || 'no answer before the time limit'}`,
       status: 'INFO',
       data: { error: 'unreachable' },
     };
