@@ -7,6 +7,7 @@ Notes: run on Windows inside the conda environment from environment.yml (CI: .gi
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -73,8 +74,14 @@ def main() -> int:
     gmsh_dlls = [gmsh_dll, *[d for d in dll_closure(gmsh_dll) if d != gmsh_dll]]
     print(f"gmsh: {gmsh_dll} with {len(gmsh_dlls) - 1} extra DLLs")
 
-    smoke = subprocess.run([str(STAGE / "ccx" / "ccx.exe"), "-v"], capture_output=True, text=True, timeout=60)
+    # Run the staged copy with only Windows on PATH, so a DLL missing from the closure fails here, not on Ryan's PC.
+    system32 = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32")
+    smoke = subprocess.run([str(STAGE / "ccx" / "ccx.exe"), "-v"], capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "PATH": system32})
     print(f"Staged ccx says: {(smoke.stdout + smoke.stderr).strip()[:200]}")
+    if "Version" not in smoke.stdout + smoke.stderr:
+        print(f"The staged CalculiX did not run (exit code {smoke.returncode}); a DLL is probably missing.")
+        return 1
 
     sep = ";"
     args = [

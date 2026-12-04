@@ -6,10 +6,14 @@ channels:
 dependencies:
   - python=3.12
   - calculix
+  # OpenBLAS, not MKL: the MKL build of libblas needs mkl_rt.dll, which isn't in the closure and is huge.
+  - libblas=*=*openblas
+  - liblapack=*=*openblas
   - pip
   - pip:
       - gmsh==4.13.1
       - meshio==5.3.5
-      - "numpy>=1.26,<3"
+      # numpy 2.3+ fails to import inside PyInstaller 6.11 ("cannot load module more than once per process").
+      - "numpy>=1.26,<2.3"
       - "jsonschema>=4.10,<5"
       - pyinstaller==6.11.1
