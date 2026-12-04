@@ -1,0 +1,81 @@
+# Puts the FEA service (fea/) on a free Hugging Face Space (Docker, CPU basic: 2 vCPU, 16 GB, $0, no card) whenever fea/
+# changes on main. Needs two repo secrets: HF_TOKEN (a write token from the Hugging Face account) and FEA_SERVICE_TOKEN
+# (the shared secret the Vercel app sends; the same value goes in Vercel). Without HF_TOKEN the job only says so and stops.
+name: Deploy FEA service to Hugging Face
+
+on:
+  push:
+    branches: [main]
+    paths: ['fea/**', '.github/workflows/deploy-fea-space.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-fea-space
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check secrets
+        id: secrets
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          FEA_SERVICE_TOKEN: ${{ secrets.FEA_SERVICE_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::notice::HF_TOKEN is not set, so the FEA service was not deployed."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$FEA_SERVICE_TOKEN" ]; then
+            echo "::error::FEA_SERVICE_TOKEN is not set. Refusing to put an open FEA service on the internet."
+            exit 1
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ready == 'true'
+
+      - name: Upload fea/ to the Space
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          FEA_SERVICE_TOKEN: ${{ secrets.FEA_SERVICE_TOKEN }}
+          SPACE_NAME: stress-fea
+        run: |
+          python3 -m pip install --quiet --user huggingface_hub==0.25.2
+          python3 - <<'PY'
+          import os, shutil, tempfile
+          from huggingface_hub import HfApi
+
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          owner = api.whoami()["name"]
+          repo_id = f"{owner}/{os.environ['SPACE_NAME']}"
+          api.create_repo(repo_id, repo_type="space", space_sdk="docker", exist_ok=True)
+          api.add_space_secret(repo_id, "FEA_SERVICE_TOKEN", os.environ["FEA_SERVICE_TOKEN"])
+
+          staging = tempfile.mkdtemp()
+          shutil.copytree("fea", staging, dirs_exist_ok=True, ignore=shutil.ignore_patterns("runs", "__pycache__", "*.pyc"))
+          readme = os.path.join(staging, "README.md")
+          header = "---\ntitle: Stress FEA\nsdk: docker\napp_port: 8080\npinned: false\n---\n\n"
+          with open(readme, encoding="utf-8") as f:
+              body = f.read()
+          with open(readme, "w", encoding="utf-8") as f:
+              f.write(header + body)
+
+          api.upload_folder(
+              repo_id=repo_id,
+              repo_type="space",
+              folder_path=staging,
+              commit_message=f"Deploy {os.environ.get('GITHUB_SHA', '')[:7]}",
+              delete_patterns=["*", "**/*"],
+          )
+          host = getattr(api.space_info(repo_id), "host", None) or f"https://{repo_id.replace('/', '-').replace('_', '-').lower()}.hf.space"
+          print(f"FEA service: {host}  (set FEA_SERVICE_URL in Vercel to this)")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(f"FEA service deployed to the Hugging Face Space {repo_id}. FEA_SERVICE_URL = {host}\n")
+          PY

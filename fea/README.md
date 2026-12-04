@@ -57,3 +57,9 @@ Synthetic geometry only. No program geometry or loads go in here.
 
 Code_Aster (nonlinear, contact, fatigue), Elmer (thermal), MYSTRAN (modal and buckling), more part templates, and
 temperature-dependent allowables from our own data.
+
+## Hosting for free (Hugging Face Space)
+The service runs on a free Hugging Face Space (Docker, CPU basic: 2 vCPU, 16 GB RAM, $0, no card). `.github/workflows/deploy-fea-space.yml` uploads this folder to the Space `<account>/stress-fea` whenever `fea/` changes on main, and prints the Space address in the run summary.
+1. Repo secrets: `HF_TOKEN` (a write token from the Hugging Face account) and `FEA_SERVICE_TOKEN` (any long random string). The workflow refuses to deploy without `FEA_SERVICE_TOKEN`.
+2. Vercel: `FEA_SERVICE_URL` = the Space address, and the same `FEA_SERVICE_TOKEN`.
+A free Space sleeps after 48 hours without use; the first run after that waits about a minute while it wakes, and the app retries through it. The Space's code is public; job inputs and results are not stored there, and every call needs the token (sent as `X-FEA-Token`).

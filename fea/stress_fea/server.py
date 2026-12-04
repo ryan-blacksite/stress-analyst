@@ -40,8 +40,10 @@ class Handler(BaseHTTPRequestHandler):
         token = os.environ.get("FEA_SERVICE_TOKEN")
         if not token:
             return True
-        given = self.headers.get("Authorization", "")
-        return hmac.compare_digest(given, f"Bearer {token}")
+        # X-FEA-Token for hosts whose proxy owns Authorization (Hugging Face Spaces); Authorization elsewhere.
+        if hmac.compare_digest(self.headers.get("X-FEA-Token", ""), token):
+            return True
+        return hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}")
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":

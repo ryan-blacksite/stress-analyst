@@ -8,6 +8,7 @@ const spec = JSON.parse(readFileSync(new URL('../../fea/examples/cantilever_benc
 afterEach(() => {
   delete process.env.FEA_SERVICE_URL;
   delete process.env.FEA_SERVICE_TOKEN;
+  delete process.env.FEA_TIMEOUT_MS;
 });
 
 test('run_fea asks for every field the pipeline requires', () => {
@@ -43,6 +44,7 @@ test('posts only the job spec with the token and returns the report and governin
   const result = await runFea(spec, fakeFetch);
   assert.equal(seen?.url, 'http://stress-fea:8080/run_fea');
   assert.equal((seen?.init.headers as Record<string, string>).Authorization, 'Bearer secret');
+  assert.equal((seen?.init.headers as Record<string, string>)['X-FEA-Token'], 'secret');
   assert.deepEqual(JSON.parse(String(seen?.init.body)), spec);
   assert.equal(result.status, 'PASS');
   assert.equal(result.governingMargin, 0.87);
@@ -56,4 +58,30 @@ test('a rejected spec comes back as the service error, with no margins', async (
   assert.equal(result.status, 'INFO');
   assert.equal(result.governingMargin, undefined);
   assert.match(result.summary, /not valid/);
+});
+
+test('waits through a sleeping host waking up (503s), then returns the real answer', async () => {
+  process.env.FEA_SERVICE_URL = 'http://stress-fea:8080';
+  let calls = 0;
+  const slept: number[] = [];
+  const fakeFetch = (async () => {
+    calls += 1;
+    if (calls < 3) return new Response('waking', { status: 503 });
+    return new Response(JSON.stringify({ results: { verdict: 'PASS', valid: true, margins: [{ check: 'yield', margin: 0.5, status: 'PASS' }] } }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const result = await runFea(spec, fakeFetch, async (ms) => { slept.push(ms); });
+  assert.equal(calls, 3);
+  assert.deepEqual(slept, [10_000, 10_000]);
+  assert.equal(result.governingMargin, 0.5);
+});
+
+test('gives up inside the time limit and says the service could not be reached', async () => {
+  process.env.FEA_SERVICE_URL = 'http://stress-fea:8080';
+  process.env.FEA_TIMEOUT_MS = '5000';
+  let calls = 0;
+  const fakeFetch = (async () => { calls += 1; return new Response('waking', { status: 503 }); }) as unknown as typeof fetch;
+  const result = await runFea(spec, fakeFetch, async () => undefined);
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'INFO');
+  assert.match(result.summary, /could not be reached: service answered 503/);
 });
