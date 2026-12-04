@@ -32,12 +32,7 @@ export function formatLocalSolverHelpMarkdown(): string {
 export async function checkLocalSolver(): Promise<LocalSolverStatus> {
   try {
     const res = await fetch(`${LOCAL_SOLVER_URL}/health`, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
-<<<<<<< HEAD
     if (!res.ok) return { running: false, unreachable: true };
-    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; pipeline?: string };
-    return { running: body.ok === true, version: body.pipeline, unreachable: body.ok !== true };
-=======
-    if (!res.ok) return { running: false };
     const body = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
       service?: string;
@@ -45,8 +40,11 @@ export async function checkLocalSolver(): Promise<LocalSolverStatus> {
       pipeline?: string;
     };
     const running = body.ok === true && body.service === LOCAL_SOLVER_SERVICE;
-    return { running, version: body.version ?? body.pipeline };
->>>>>>> 66152c4 (Move local solver to port 18765 with health identity checks)
+    return {
+      running,
+      version: body.version ?? body.pipeline,
+      unreachable: !running && body.ok !== true,
+    };
   } catch {
     return { running: false, unreachable: true };
   }
