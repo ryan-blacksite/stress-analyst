@@ -14,16 +14,28 @@ const RUN_TIMEOUT_MS = 15 * 60_000;
 export interface LocalSolverStatus {
   running: boolean;
   version?: string;
+  /** Set when /health could not be reached (solver off, browser blocked loopback, etc.). */
+  unreachable?: boolean;
+}
+
+export function formatLocalSolverHelpMarkdown(): string {
+  return (
+    '**Local FEA solver not reachable.** FEA runs on your PC with '
+    + `[StressAnalystSolver.exe](${LOCAL_SOLVER_DOWNLOAD_URL}). `
+    + 'Download it, open it, leave the window open, then try again. '
+    + 'If it is already running, allow **local network access** when the browser asks '
+    + '(Chrome/Edge block https pages from talking to 127.0.0.1 without that permission).'
+  );
 }
 
 export async function checkLocalSolver(): Promise<LocalSolverStatus> {
   try {
     const res = await fetch(`${LOCAL_SOLVER_URL}/health`, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
-    if (!res.ok) return { running: false };
+    if (!res.ok) return { running: false, unreachable: true };
     const body = (await res.json().catch(() => ({}))) as { ok?: boolean; pipeline?: string };
-    return { running: body.ok === true, version: body.pipeline };
+    return { running: body.ok === true, version: body.pipeline, unreachable: body.ok !== true };
   } catch {
-    return { running: false };
+    return { running: false, unreachable: true };
   }
 }
 
@@ -41,6 +53,9 @@ export async function runOnLocalSolver(spec: Record<string, unknown>): Promise<R
     return reply;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    return { error: `The local solver stopped answering (${reason}). Is its window still open?` };
+    return {
+      error: `The local solver stopped answering (${reason}). Is its window still open?`,
+      localSolverUnreachable: true,
+    };
   }
 }

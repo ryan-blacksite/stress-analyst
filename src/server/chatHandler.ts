@@ -121,10 +121,11 @@ export interface ChatReply {
 
 export function replyFromResponse(response: StressAnalystResponse): ChatReply {
   if (response.type === 'flagged_for_review') {
-    return {
-      content: 'I couldn\'t finish this one with the tools I have, so it needs a stress engineer to look at it.',
-      toolExecutions: [],
-    };
+    const detail = response.question.trim();
+    const content = detail
+      ? `I couldn't finish this one with the tools I have (${detail}). A stress engineer should take a closer look.`
+      : 'I couldn\'t finish this one with the tools I have, so it needs a stress engineer to look at it.';
+    return { content, toolExecutions: [] };
   }
   if (response.type === 'local_tool_request') {
     return {

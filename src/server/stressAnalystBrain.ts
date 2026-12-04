@@ -1,6 +1,7 @@
 import { retrieveRelevantAnalysisReferences } from './knowledgeBase';
 import { openRouterFetch, withToolCapableRouting } from './openrouter';
-import { feaResultFromReply, type FeaServiceReply } from './feaTool';
+import { feaResultFromReply, LOCAL_SOLVER_DOWNLOAD_URL, type FeaServiceReply } from './feaTool';
+import { localSolverUnavailableAnswer, toolResultIndicatesLocalSolverOffline } from './localSolverMessages';
 import { STRESS_ANALYST_TOOL_DEFINITIONS, executeStressTool } from './stressTools';
 import type {
   ChatMessage,
@@ -36,12 +37,52 @@ Operating rules:
 10. Keep the final answer concise and technically grounded.
 11. For a finite element analysis, call run_fea with a job spec built from what the user gave. Never write solver input, geometry code or FEA results yourself. If the user gave no supports, use "template_default" and say at the top that the supports were assumed. Present the returned report's numbers exactly as returned; if its verdict says NOT VALID, say so and do not quote the margins as usable.`;
 
-function buildSystemPrompt(referenceContext: string): string {
-  if (!referenceContext.trim()) {
-    return STRESS_ANALYST_SYSTEM;
+function localSolverPromptNote(options: LoopOptions): string {
+  if (process.env.FEA_SERVICE_URL?.trim()) return '';
+  if (options.localFea) {
+    return (
+      '\nLOCAL FEA SOLVER: The user\'s browser reports StressAnalystSolver.exe is running on this computer.'
+      + ' Call run_fea for finite element work; the page runs the job on 127.0.0.1 and sends you the pipeline reply.'
+    );
   }
+  return (
+    '\nLOCAL FEA SOLVER: StressAnalystSolver.exe is not reachable on the user\'s computer right now.'
+    + ` If they need FEA, tell them to download and open ${LOCAL_SOLVER_DOWNLOAD_URL}, leave the window open, and try again.`
+    + ' Do not respond with flagged_for_review only because the local solver is offline; explain the install step instead.'
+    + ' Hand calculations and handbook checks can still run without the solver.'
+  );
+}
 
-  return `${STRESS_ANALYST_SYSTEM}\n\nRELEVANT ANALYSIS REFERENCES:\n${referenceContext}`;
+function buildSystemPrompt(referenceContext: string, options: LoopOptions): string {
+  const base = referenceContext.trim()
+    ? `${STRESS_ANALYST_SYSTEM}\n\nRELEVANT ANALYSIS REFERENCES:\n${referenceContext}`
+    : STRESS_ANALYST_SYSTEM;
+  return `${base}${localSolverPromptNote(options)}`;
+}
+
+function flaggedOrSolverGuidance(
+  toolExecutions: ToolExecutionResult[],
+  options: LoopOptions,
+  question: string,
+  now: Date,
+  toolRounds: number,
+  knowledgeContext?: Awaited<ReturnType<typeof retrieveRelevantAnalysisReferences>>,
+): StressAnalystResponse {
+  if (!process.env.FEA_SERVICE_URL?.trim()) {
+    const feaOffline = toolExecutions.some(toolResultIndicatesLocalSolverOffline);
+    const askedForFeaWhileOffline = !options.localFea
+      && toolExecutions.some((result) => result.toolName === 'run_fea');
+    if (feaOffline || askedForFeaWhileOffline) {
+      return {
+        type: 'final_answer',
+        answer: localSolverUnavailableAnswer(),
+        toolRounds,
+        toolExecutions,
+        knowledgeContext,
+      };
+    }
+  }
+  return { type: 'flagged_for_review', question, timestamp: now.toISOString() };
 }
 
 function isFlaggedForReview(value: unknown): value is FlaggedForReview {
@@ -131,7 +172,7 @@ export async function runStressAnalystLoop(
   const conversation: OpenRouterMessage[] = [
     {
       role: 'system',
-      content: buildSystemPrompt(knowledgeContext.context),
+      content: buildSystemPrompt(knowledgeContext.context, options),
     },
     ...messages
       .filter((message) => message.role !== 'system')
@@ -184,7 +225,7 @@ export async function runStressAnalystLoop(
     if (toolCalls.length === 0) {
       const flagged = parsePotentialFlaggedResponse(content);
       if (flagged) {
-        return flagged;
+        return flaggedOrSolverGuidance(toolExecutions, options, flagged.question, now, round, knowledgeContext);
       }
 
       if (!content) {
@@ -237,9 +278,12 @@ export async function runStressAnalystLoop(
     }
   }
 
-  return {
-    type: 'flagged_for_review',
-    question: latestUserMessage || 'Unable to resolve the structural analysis request with the available tools.',
-    timestamp: now.toISOString(),
-  };
+  return flaggedOrSolverGuidance(
+    toolExecutions,
+    options,
+    latestUserMessage || 'Unable to resolve the structural analysis request with the available tools.',
+    now,
+    MAX_TOOL_ROUNDS,
+    knowledgeContext,
+  );
 }
