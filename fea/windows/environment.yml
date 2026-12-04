@@ -6,9 +6,11 @@ channels:
 dependencies:
   - python=3.12
   - calculix
-  # OpenBLAS, not MKL: the MKL build of libblas needs mkl_rt.dll, which isn't in the closure and is huge.
-  - libblas=*=*openblas
-  - liblapack=*=*openblas
+  # Win64 OpenBLAS libblas/liblapack import flang.dll + flangrti.dll, but conda does not install those
+  # runtimes, so a staged ccx folder cannot start. Netlib BLAS/LAPACK uses MSVC runtimes from Windows.
+  # (MKL would need mkl_rt.dll, which is huge and was the original reason to avoid it.)
+  - libblas=*=*netlib
+  - liblapack=*=*netlib
   - pip
   - pip:
       - gmsh==4.13.1
