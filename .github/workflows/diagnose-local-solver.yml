@@ -10,7 +10,8 @@ jobs:
       - name: Site chat endpoint answers (no code -> 401 means the access code is set; 503 means it is not)
         shell: pwsh
         run: |
-          try { Invoke-WebRequest -Method Post -Uri https://stress-analyst.vercel.app/api/stress-analyst/chat -ContentType 'application/json' -Body '{"messages":[{"role":"user","content":"hi"}]}' -UseBasicParsing } catch { "status: " + $_.Exception.Response.StatusCode.value__; $r = New-Object IO.StreamReader($_.Exception.Response.GetResponseStream()); $r.ReadToEnd() }
+          $r = Invoke-WebRequest -Method Post -Uri https://stress-analyst.vercel.app/api/stress-analyst/chat -ContentType 'application/json' -Body '{"messages":[{"role":"user","content":"hi"}]}' -UseBasicParsing -SkipHttpErrorCheck
+          "status: $($r.StatusCode) $($r.Content)"
       - name: Download the released exe like a browser would
         shell: pwsh
         run: |
