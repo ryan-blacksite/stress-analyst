@@ -139,10 +139,21 @@ test('parseChatBody passes the local solver flag and a well-formed local result,
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
     assert.equal(parsed.body.localFea, true);
-    assert.deepEqual(parsed.body.localToolResult, { toolName: 'run_fea', args: { name: 'beam' }, reply: { results: { valid: true } } });
+    assert.deepEqual(parsed.body.localToolResult, {
+      toolName: 'run_fea', args: { name: 'beam' }, reply: { results: { valid: true } }, priorTools: [],
+    });
   }
   assert.equal(parseChatBody({ message: 'x', localToolResult: { toolName: 'rm', args: {}, reply: {} } }).ok, false);
   assert.equal(parseChatBody({ message: 'x', localToolResult: 'nope' }).ok, false);
+  const withPrior = parseChatBody({
+    message: 'x',
+    localToolResult: {
+      toolName: 'run_fea', args: {}, reply: {},
+      priorTools: [{ name: 'get_material_properties', args: { material: '7075-T6' }, result: { summary: 'Ftu 83 ksi' } }],
+    },
+  });
+  assert.equal(withPrior.ok && withPrior.body.localToolResult?.priorTools?.[0]?.name, 'get_material_properties');
+  assert.equal(parseChatBody({ message: 'x', localToolResult: { toolName: 'run_fea', args: {}, reply: {}, priorTools: [1] } }).ok, false);
 });
 
 test('a run_fea for the local solver reaches the page as a localToolRequest with no answer text', async () => {
@@ -150,7 +161,10 @@ test('a run_fea for the local solver reaches the page as a localToolRequest with
   await withServer(
     async (_messages, options) => {
       seenOptions = options;
-      return { type: 'local_tool_request', toolName: 'run_fea', args: { name: 'beam' }, toolExecutions: [] };
+      return {
+        type: 'local_tool_request', toolName: 'run_fea', args: { name: 'beam' }, toolExecutions: [],
+        priorTools: [{ name: 'get_material_properties', args: { material: '7075-T6' }, result: { summary: 'Ftu 83 ksi' } }],
+      };
     },
     async (base) => {
       const res = await fetch(`${base}/api/stress-analyst/chat`, {
@@ -162,7 +176,13 @@ test('a run_fea for the local solver reaches the page as a localToolRequest with
         .split('\n\n')
         .filter((block) => block.startsWith('data: ') && !block.includes('[DONE]'))
         .map((block) => JSON.parse(block.slice(6)));
-      assert.deepEqual(payloads, [{ localToolRequest: { toolName: 'run_fea', args: { name: 'beam' } } }]);
+      assert.deepEqual(payloads, [{
+        localToolRequest: {
+          toolName: 'run_fea',
+          args: { name: 'beam' },
+          priorTools: [{ name: 'get_material_properties', args: { material: '7075-T6' }, result: { summary: 'Ftu 83 ksi' } }],
+        },
+      }]);
     },
   );
   assert.deepEqual(seenOptions, { localFea: true });

@@ -68,6 +68,7 @@ interface StressStreamEvent {
 interface LocalToolRequest {
   toolName: 'run_fea';
   args: Record<string, unknown>;
+  priorTools?: Array<Record<string, unknown>>;
 }
 
 interface StressChatResult {
@@ -290,7 +291,11 @@ async function postStressChat(body: {
       }
       const local = parsed.localToolRequest;
       if (local && local.toolName === 'run_fea' && local.args && typeof local.args === 'object') {
-        localToolRequest = { toolName: 'run_fea', args: local.args };
+        localToolRequest = {
+          toolName: 'run_fea',
+          args: local.args,
+          priorTools: Array.isArray(local.priorTools) ? local.priorTools : [],
+        };
       }
     }
   }
@@ -429,9 +434,9 @@ export async function sendChatMessage(
   const earlierExecutions: StressToolExecution[] = [];
   for (let run = 0; result.localToolRequest && run < MAX_LOCAL_RUNS; run += 1) {
     earlierExecutions.push(...(result.toolExecutions ?? []));
-    const { toolName, args } = result.localToolRequest;
+    const { toolName, args, priorTools } = result.localToolRequest;
     const reply = await runOnLocalSolver(args);
-    result = await postStressChat({ ...baseBody, localFea, localToolResult: { toolName, args, reply } });
+    result = await postStressChat({ ...baseBody, localFea, localToolResult: { toolName, args, reply, priorTools } });
   }
   if (earlierExecutions.length) {
     result = { ...result, toolExecutions: [...earlierExecutions, ...(result.toolExecutions ?? [])] };

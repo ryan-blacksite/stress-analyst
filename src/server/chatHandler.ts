@@ -12,10 +12,11 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import type { ChatMessage, LocalToolResult, LoopOptions, StressAnalystResponse, ToolExecutionResult } from './types.ts';
+import type { ChatMessage, LocalToolResult, LoopOptions, PriorToolCall, StressAnalystResponse, ToolExecutionResult } from './types.ts';
 
 export const MAX_MESSAGE_CHARS = 20_000;
 export const MAX_HISTORY_MESSAGES = 40;
+const MAX_PRIOR_TOOLS = 24;
 const MAX_BODY_BYTES = 1_000_000;
 const KEEPALIVE_MS = 15_000;
 
@@ -60,7 +61,19 @@ export function parseChatBody(raw: unknown): ParseResult {
     if (!isRecord(local) || local.toolName !== 'run_fea' || !isRecord(local.args) || !isRecord(local.reply)) {
       return { ok: false, error: 'localToolResult must be {toolName:"run_fea", args:{...}, reply:{...}}.' };
     }
-    body.localToolResult = { toolName: 'run_fea', args: local.args, reply: local.reply };
+    const priorTools: PriorToolCall[] = [];
+    if (local.priorTools !== undefined) {
+      if (!Array.isArray(local.priorTools) || local.priorTools.length > MAX_PRIOR_TOOLS) {
+        return { ok: false, error: `localToolResult.priorTools must be a list of at most ${MAX_PRIOR_TOOLS} tool calls.` };
+      }
+      for (const prior of local.priorTools) {
+        if (!isRecord(prior) || typeof prior.name !== 'string' || !isRecord(prior.args) || !isRecord(prior.result)) {
+          return { ok: false, error: 'Each localToolResult.priorTools entry must be {name, args:{...}, result:{...}}.' };
+        }
+        priorTools.push({ name: prior.name.slice(0, 100), args: prior.args, result: prior.result });
+      }
+    }
+    body.localToolResult = { toolName: 'run_fea', args: local.args, reply: local.reply, priorTools };
   }
   return { ok: true, body };
 }
@@ -103,7 +116,7 @@ export function toClientExecution(result: ToolExecutionResult, index: number) {
 export interface ChatReply {
   content: string;
   toolExecutions: ReturnType<typeof toClientExecution>[];
-  localToolRequest?: { toolName: 'run_fea'; args: Record<string, unknown> };
+  localToolRequest?: { toolName: 'run_fea'; args: Record<string, unknown>; priorTools: PriorToolCall[] };
 }
 
 export function replyFromResponse(response: StressAnalystResponse): ChatReply {
@@ -117,7 +130,7 @@ export function replyFromResponse(response: StressAnalystResponse): ChatReply {
     return {
       content: '',
       toolExecutions: response.toolExecutions.map(toClientExecution),
-      localToolRequest: { toolName: response.toolName, args: response.args },
+      localToolRequest: { toolName: response.toolName, args: response.args, priorTools: response.priorTools },
     };
   }
   return { content: response.answer, toolExecutions: response.toolExecutions.map(toClientExecution) };

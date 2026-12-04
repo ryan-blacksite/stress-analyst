@@ -6,9 +6,11 @@ import type {
   ChatMessage,
   FlaggedForReview,
   LoopOptions,
+  PriorToolCall,
   OpenRouterChatResponse,
   OpenRouterMessage,
   StressAnalystResponse,
+  ToolCall,
   ToolExecutionResult,
 } from './types';
 
@@ -83,6 +85,41 @@ function runsOnLocalSolver(toolName: string, options: LoopOptions): boolean {
 
 const LOCAL_TOOL_CALL_ID = 'local_run_fea';
 
+function parseArgs(raw: string | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+async function executeToolCall(
+  toolCall: ToolCall,
+  options: LoopOptions,
+): Promise<{ args: Record<string, unknown>; result: ToolExecutionResult }> {
+  let args: Record<string, unknown> = {};
+  try {
+    args = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) as Record<string, unknown> : {};
+    if (runsOnLocalSolver(toolCall.function.name, options)) {
+      return {
+        args,
+        result: {
+          toolName: 'run_fea',
+          summary: 'run_fea already ran on the local solver for this message; use that result. Ask the user before running another.',
+          status: 'INFO',
+          data: {},
+        },
+      };
+    }
+    return { args, result: await executeStressTool(toolCall.function.name, args) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown tool error';
+    return { args, result: { toolName: toolCall.function.name, summary: message, status: 'INFO', data: { error: message } } };
+  }
+}
+
 export async function runStressAnalystLoop(
   messages: ChatMessage[],
   now = new Date(),
@@ -107,8 +144,21 @@ export async function runStressAnalystLoop(
   const toolExecutions: ToolExecutionResult[] = [];
 
   // Second leg of a turn whose run_fea ran on the user's PC: replay the call and its result, then let the model continue.
+  const exchanges: PriorToolCall[] = [];
   if (options.localToolResult) {
-    const { args, reply } = options.localToolResult;
+    const { args, reply, priorTools = [] } = options.localToolResult;
+    // Tool calls answered before the handoff (hand calcs, material lookups) go back in so the model still has their results.
+    priorTools.forEach((prior, index) => {
+      const id = `prior_${index}`;
+      conversation.push(
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id, type: 'function', function: { name: prior.name, arguments: JSON.stringify(prior.args) } }],
+        },
+        { role: 'tool', tool_call_id: id, name: prior.name, content: JSON.stringify(prior.result) },
+      );
+    });
     const result = feaResultFromReply(reply as FeaServiceReply);
     toolExecutions.push(result);
     conversation.push(
@@ -156,41 +206,28 @@ export async function runStressAnalystLoop(
       tool_calls: toolCalls,
     });
 
-    const localCall = toolCalls.find((call) => runsOnLocalSolver(call.function.name, options));
-    if (localCall && !options.localToolResult) {
-      let args: Record<string, unknown> = {};
-      try {
-        args = localCall.function.arguments ? JSON.parse(localCall.function.arguments) as Record<string, unknown> : {};
-      } catch {
-        args = {};
+    const localCall = options.localToolResult ? undefined : toolCalls.find((call) => runsOnLocalSolver(call.function.name, options));
+    if (localCall) {
+      // Answer the other calls in this batch first, then hand run_fea to the page with everything answered so far.
+      for (const toolCall of toolCalls) {
+        if (toolCall === localCall) continue;
+        const { args, result } = await executeToolCall(toolCall, options);
+        toolExecutions.push(result);
+        exchanges.push({ name: toolCall.function.name, args, result: { ...result } });
       }
-      return { type: 'local_tool_request', toolName: 'run_fea', args, toolExecutions };
+      return {
+        type: 'local_tool_request',
+        toolName: 'run_fea',
+        args: parseArgs(localCall.function.arguments),
+        toolExecutions,
+        priorTools: exchanges,
+      };
     }
 
     for (const toolCall of toolCalls) {
-      let result: ToolExecutionResult;
-
-      try {
-        const args = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) as Record<string, unknown> : {};
-        result = runsOnLocalSolver(toolCall.function.name, options)
-          ? {
-            toolName: 'run_fea',
-            summary: 'run_fea already ran on the local solver for this message; use that result. Ask the user before running another.',
-            status: 'INFO',
-            data: {},
-          }
-          : await executeStressTool(toolCall.function.name, args);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unknown tool error';
-        result = {
-          toolName: toolCall.function.name,
-          summary: message,
-          status: 'INFO',
-          data: { error: message },
-        };
-      }
-
+      const { args, result } = await executeToolCall(toolCall, options);
       toolExecutions.push(result);
+      exchanges.push({ name: toolCall.function.name, args, result: { ...result } });
       conversation.push({
         role: 'tool',
         tool_call_id: toolCall.id,

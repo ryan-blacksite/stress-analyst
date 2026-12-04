@@ -143,6 +143,14 @@ export interface LocalToolRequest {
   toolName: 'run_fea';
   args: Record<string, unknown>;
   toolExecutions: ToolExecutionResult[];
+  /** Tool calls already answered this turn, which the page sends back so the model keeps their results. */
+  priorTools: PriorToolCall[];
+}
+
+export interface PriorToolCall {
+  name: string;
+  args: Record<string, unknown>;
+  result: Record<string, unknown>;
 }
 
 /** A local solver's reply to an earlier LocalToolRequest, sent back with the same chat turn. */
@@ -150,6 +158,7 @@ export interface LocalToolResult {
   toolName: 'run_fea';
   args: Record<string, unknown>;
   reply: Record<string, unknown>;
+  priorTools?: PriorToolCall[];
 }
 
 export interface LoopOptions {
