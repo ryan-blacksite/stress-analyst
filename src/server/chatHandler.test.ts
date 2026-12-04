@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 
-import { checkAccess, createChatHttpHandler, parseChatBody, replyFromResponse } from './chatHandler.ts';
+import { checkAccess, createChatHttpHandler, parseChatBody, replyFromResponse, toClientExecution } from './chatHandler.ts';
 import type { ChatMessage, StressAnalystResponse } from './types.ts';
 
 test('parseChatBody keeps only user and assistant turns and requires a message', () => {
@@ -40,6 +40,23 @@ test('a flagged run tells the user it needs an engineer instead of returning not
   const reply = replyFromResponse({ type: 'flagged_for_review', question: 'q', timestamp: 't' });
   assert.match(reply.content, /stress engineer/);
   assert.deepEqual(reply.toolExecutions, []);
+});
+
+test('per-mode checks, governing mode and component reach the fields the report reads', () => {
+  const checks = [{ mode: 'crippling', margin: 0.12, status: 'PASS' }];
+  const parsed = toClientExecution(
+    {
+      toolName: 'run_buckling_check',
+      summary: 's',
+      status: 'PASS',
+      governingMargin: 0.12,
+      data: { component: 'Stringer 4', governingMode: 'crippling', checks },
+    },
+    0,
+  ).resultParsed;
+  assert.equal(parsed.component, 'Stringer 4');
+  assert.equal(parsed.governingMode, 'crippling');
+  assert.deepEqual(parsed.checks, checks);
 });
 
 async function withServer(

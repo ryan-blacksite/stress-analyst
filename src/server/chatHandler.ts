@@ -62,6 +62,9 @@ export function checkAccess(authorization: string | undefined, accessCode: strin
 
 /** The shape the page's tool cards read (src/types.ts StressToolExecution). */
 export function toClientExecution(result: ToolExecutionResult, index: number) {
+  // Buckling and shear tools keep their per-mode checks under data; the report reads them from the top level.
+  const data = (result.data ?? {}) as Record<string, unknown>;
+  const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
   return {
     toolCallId: `tool-${index}`,
     toolName: result.toolName,
@@ -71,6 +74,9 @@ export function toClientExecution(result: ToolExecutionResult, index: number) {
       status: result.status,
       summary: result.summary,
       governingMargin: result.governingMargin,
+      component: text(data.component),
+      governingMode: text(data.governingMode),
+      checks: Array.isArray(data.checks) ? data.checks : undefined,
       calculationSteps: result.calculationSteps,
       data: result.data,
     },

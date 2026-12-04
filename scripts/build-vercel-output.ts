@@ -20,8 +20,13 @@ rmSync(output, { recursive: true, force: true });
 
 if (process.env.OPENROUTER_API_KEY?.trim()) {
   const { buildKnowledgeCache } = await import('../src/server/knowledgeBase.ts');
-  const result = await buildKnowledgeCache();
-  console.log(`[vercel-build] Knowledge cache: ${result.chunks} chunks (${result.reused ? 'reused' : 'embedded now'}).`);
+  try {
+    const result = await buildKnowledgeCache();
+    console.log(`[vercel-build] Knowledge cache: ${result.chunks} chunks (${result.reused ? 'reused' : 'embedded now'}).`);
+  } catch (error) {
+    // A failed embedding call should not take the whole site down; the analyst still answers, without reference excerpts.
+    console.warn('[vercel-build] WARNING: the knowledge cache could not be built, so answers will have no reference excerpts:', error);
+  }
 } else {
   console.warn('[vercel-build] OPENROUTER_API_KEY is not set: no knowledge cache, and the analyst cannot answer until it is.');
 }
