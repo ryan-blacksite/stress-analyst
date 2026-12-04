@@ -2,13 +2,14 @@ import { LOCAL_SOLVER_DOWNLOAD_URL } from './feaTool.ts';
 
 export function localSolverUnavailableAnswer(includeDownloadLink = true): string {
   const link = includeDownloadLink
-    ? ` Download and open [StressAnalystSolver.exe](${LOCAL_SOLVER_DOWNLOAD_URL}), leave its window open, then ask again.`
+    ? ` Download and open [StressAnalystSolver.exe](${LOCAL_SOLVER_DOWNLOAD_URL}). It opens Stress Analyst in your browser`
+      + ' at [http://127.0.0.1:18765](http://127.0.0.1:18765/), where FEA works. Leave its window open, then ask again there.'
     : '';
   return (
     'Finite element analysis runs on your own computer, and I could not reach the local solver on this machine.'
     + ` If it is not running yet, use **Install local solver for FEA** in the top bar.${link}`
-    + ' If it is already open, your browser may be blocking this page from talking to localhost—use Chrome or Edge,'
-    + ' allow local network access when prompted, and confirm the solver window is still open.'
+    + ' If it is already open, use the Stress Analyst page it opened at http://127.0.0.1:18765 instead of this one,'
+    + ' and check that its window is still open.'
   );
 }
 
