@@ -1,5 +1,5 @@
 import { retrieveRelevantAnalysisReferences } from './knowledgeBase';
-import { openRouterFetch } from './openrouter';
+import { openRouterFetch, withToolCapableRouting } from './openrouter';
 import { STRESS_ANALYST_TOOL_DEFINITIONS, executeStressTool } from './stressTools';
 import type {
   ChatMessage,
@@ -62,14 +62,15 @@ function parsePotentialFlaggedResponse(content: string): FlaggedForReview | null
 }
 
 async function callChat(messages: OpenRouterMessage[]): Promise<OpenRouterChatResponse> {
-  return openRouterFetch<OpenRouterChatResponse>('/chat/completions', {
+  // SAF-527: only tool-capable providers may serve this request; none available is an error, never a toolless answer.
+  return openRouterFetch<OpenRouterChatResponse>('/chat/completions', withToolCapableRouting({
     model: DEFAULT_MODEL,
     messages,
     tools: STRESS_ANALYST_TOOL_DEFINITIONS,
     tool_choice: 'auto',
     temperature: 0.2,
     max_tokens: MAX_TOKENS,
-  });
+  }));
 }
 
 export async function runStressAnalystLoop(
