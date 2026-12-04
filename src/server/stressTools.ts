@@ -1,12 +1,12 @@
-import { RUN_FEA_TOOL_DEFINITION, runFea } from './feaTool';
-import { getKnowledgeDocumentText, retrieveRelevantAnalysisReferences } from './knowledgeBase';
-import { MATERIAL_DATABASE } from './materialDatabase';
+import { RUN_FEA_TOOL_DEFINITION, runFea } from './feaTool.ts';
+import { getKnowledgeDocumentText, retrieveRelevantAnalysisReferences } from './knowledgeBase.ts';
+import { MATERIAL_DATABASE } from './materialDatabase.ts';
 import type {
   CalculationStep,
   MarginOfSafetyResult,
   ToolDefinition,
   ToolExecutionResult,
-} from './types';
+} from './types.ts';
 
 type JsonRecord = Record<string, unknown>;
 

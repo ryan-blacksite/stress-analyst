@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import jsonschema
+from jsonschema.exceptions import best_match
 
 SCHEMA = json.loads(Path(__file__).with_name("job_spec.schema.json").read_text(encoding="utf-8"))
 _VALIDATOR = jsonschema.Draft202012Validator(SCHEMA)
@@ -23,7 +24,7 @@ class SpecError(ValueError):
 def load_spec(raw: dict) -> dict:
     errors = sorted(_VALIDATOR.iter_errors(raw), key=lambda e: list(e.absolute_path))
     if errors:
-        lines = [f"{'/'.join(str(p) for p in e.absolute_path) or '(top level)'}: {e.message}" for e in errors[:10]]
+        lines = [_describe(e) for e in errors[:10]]
         raise SpecError("The job spec is not valid:\n" + "\n".join(lines))
     spec = copy.deepcopy(raw)
     spec.setdefault("units", "in-lbf-psi-F")
@@ -36,6 +37,13 @@ def load_spec(raw: dict) -> dict:
     if spec["supports"] == "template_default" and spec["geometry"]["source"] != "template":
         raise SpecError("supports: 'template_default' only works with template geometry; a STEP part needs its supports listed.")
     return spec
+
+
+def _describe(error: jsonschema.ValidationError) -> str:
+    """One line per error; for a "matches none of the choices" error, the closest choice's own problem, which says what to fix."""
+    if error.context:
+        error = best_match(error.context)
+    return f"{'/'.join(str(p) for p in error.absolute_path) or '(top level)'}: {error.message}"
 
 
 def canonical_json(value: dict) -> str:

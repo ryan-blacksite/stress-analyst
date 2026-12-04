@@ -1,7 +1,7 @@
 """
 Purpose: a small HTTP service for the pipeline: the local solver on the user's PC (the Stress Analyst page calls it from the
   browser), or a container the Stress Analyst server calls.
-Owns: POST /run_fea (body: job spec JSON) -> {"results", "report_markdown"}; GET /health; the browser origin check; and,
+Owns: POST /run_fea (body: job spec JSON) -> {"results", "report_markdown", "field"}; GET /health; the browser origin check; and,
   when FEA_WEB_DIR is set (the Windows program), the Stress Analyst page itself plus a pass-through of /api/* to the live
   site, so the page runs from http://127.0.0.1:18765 and reaches the solver on its own origin.
 Notes: accepts only a job spec, never code. One run at a time. Set FEA_SERVICE_TOKEN to require "Authorization: Bearer <token>".
@@ -233,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
             except EXPECTED_ERRORS as exc:
                 self._send(422, {"error": str(exc)})
                 return
-        self._send(200, {"results": out["results"], "report_markdown": out["report_markdown"]})
+        self._send(200, {"results": out["results"], "report_markdown": out["report_markdown"], "field": out["field"]})
 
     def log_message(self, fmt: str, *args) -> None:
         print(f"[stress-fea] {self.address_string()} {fmt % args}", flush=True)

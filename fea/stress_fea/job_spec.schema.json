@@ -5,127 +5,392 @@
   "description": "Everything the pipeline needs to run one linear-static analysis. Units are fixed: inches, lbf, psi, degrees F.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["spec_version", "name", "geometry", "material", "temperature_f", "supports", "loads"],
+  "required": [
+    "spec_version",
+    "name",
+    "geometry",
+    "material",
+    "temperature_f",
+    "supports",
+    "loads"
+  ],
   "properties": {
-    "spec_version": { "const": "1" },
-    "name": { "type": "string", "minLength": 1, "maxLength": 120 },
-    "units": { "const": "in-lbf-psi-F", "default": "in-lbf-psi-F" },
+    "spec_version": {
+      "const": "1"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "units": {
+      "const": "in-lbf-psi-F",
+      "default": "in-lbf-psi-F"
+    },
     "geometry": {
       "oneOf": [
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["source", "template", "params"],
+          "required": [
+            "source",
+            "template",
+            "params"
+          ],
           "properties": {
-            "source": { "const": "template" },
-            "template": { "enum": ["cantilever_beam", "l_bracket"] },
-            "params": { "type": "object", "additionalProperties": { "type": "number", "exclusiveMinimum": 0 } }
+            "source": {
+              "const": "template"
+            },
+            "template": {
+              "enum": [
+                "cantilever_beam",
+                "round_bar",
+                "l_bracket"
+              ]
+            },
+            "params": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["source"],
+          "required": [
+            "source"
+          ],
           "properties": {
-            "source": { "const": "step" },
-            "step_file": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+\\.(step|stp|STEP|STP)$" },
-            "step_base64": { "type": "string", "minLength": 16 }
+            "source": {
+              "const": "step"
+            },
+            "step_file": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]+\\.(step|stp|STEP|STP)$"
+            },
+            "step_base64": {
+              "type": "string",
+              "minLength": 16
+            }
           },
-          "oneOf": [{ "required": ["step_file"] }, { "required": ["step_base64"] }]
+          "oneOf": [
+            {
+              "required": [
+                "step_file"
+              ]
+            },
+            {
+              "required": [
+                "step_base64"
+              ]
+            }
+          ]
         }
       ]
     },
-    "material": { "type": "string", "minLength": 1 },
-    "temperature_f": { "type": "number", "minimum": -459.67 },
+    "material": {
+      "type": "string",
+      "minLength": 1
+    },
+    "temperature_f": {
+      "type": "number",
+      "minimum": -459.67
+    },
     "supports": {
       "oneOf": [
-        { "const": "template_default" },
-        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/support" } }
+        {
+          "const": "template_default"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/support"
+          }
+        }
       ]
     },
-    "loads": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/load" } },
-    "load_level": { "enum": ["limit", "ultimate"], "default": "limit" },
-    "factor_of_safety_ultimate": { "type": "number", "minimum": 1, "maximum": 3, "default": 1.5 },
+    "loads": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/load"
+      }
+    },
+    "load_level": {
+      "enum": [
+        "limit",
+        "ultimate"
+      ],
+      "default": "limit"
+    },
+    "factor_of_safety_ultimate": {
+      "type": "number",
+      "minimum": 1,
+      "maximum": 3,
+      "default": 1.5
+    },
     "mesh": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "initial_size_in": { "type": "number", "exclusiveMinimum": 0 },
-        "refinement_ratio": { "type": "number", "minimum": 1.2, "maximum": 2.0, "default": 1.5 },
-        "max_levels": { "type": "integer", "minimum": 2, "maximum": 6, "default": 5 },
-        "tolerance": { "type": "number", "exclusiveMinimum": 0, "maximum": 0.1, "default": 0.02 },
-        "max_nodes": { "type": "integer", "minimum": 1000, "maximum": 2000000, "default": 400000 }
+        "initial_size_in": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "refinement_ratio": {
+          "type": "number",
+          "minimum": 1.2,
+          "maximum": 2.0,
+          "default": 1.5
+        },
+        "max_levels": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 6,
+          "default": 5
+        },
+        "tolerance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 0.1,
+          "default": 0.02
+        },
+        "max_nodes": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 2000000,
+          "default": 400000
+        }
       }
     },
     "evaluation": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "exclude_near_supports_in": { "type": "number", "minimum": 0 }
+        "exclude_near_supports_in": {
+          "type": "number",
+          "minimum": 0
+        }
       }
     },
-    "hand_check": { "$ref": "#/$defs/hand_check" }
+    "hand_check": {
+      "$ref": "#/$defs/hand_check"
+    }
   },
   "$defs": {
     "face": {
       "description": "Selects every face of the part that lies flat on one side of its bounding box, e.g. {axis: x, side: min}.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["axis", "side"],
+      "required": [
+        "axis",
+        "side"
+      ],
       "properties": {
-        "axis": { "enum": ["x", "y", "z"] },
-        "side": { "enum": ["min", "max"] }
+        "axis": {
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        "side": {
+          "enum": [
+            "min",
+            "max"
+          ]
+        }
       }
     },
     "support": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "face"],
+      "required": [
+        "type",
+        "face"
+      ],
       "properties": {
-        "type": { "enum": ["fixed"] },
-        "face": { "$ref": "#/$defs/face" },
-        "assumed": { "type": "boolean", "default": false, "description": "True when the user did not give this support and it was picked from the fixed template list." }
+        "type": {
+          "enum": [
+            "fixed"
+          ]
+        },
+        "face": {
+          "$ref": "#/$defs/face"
+        },
+        "assumed": {
+          "type": "boolean",
+          "default": false,
+          "description": "True when the user did not give this support and it was picked from the fixed template list."
+        }
       }
     },
     "load": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["type", "face", "total_lbf"],
-      "properties": {
-        "type": { "enum": ["force"] },
-        "face": { "$ref": "#/$defs/face" },
-        "total_lbf": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
-      }
+      "oneOf": [
+        {
+          "description": "A force spread evenly over one face, e.g. a tip load on the x max face.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "face",
+            "total_lbf"
+          ],
+          "properties": {
+            "type": {
+              "const": "force"
+            },
+            "face": {
+              "$ref": "#/$defs/face"
+            },
+            "total_lbf": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          }
+        },
+        {
+          "description": "A load spread evenly along the whole length of a cantilever_beam or round_bar (a uniform line load, e.g. 100 lbf/in x 12 in = 1200 lbf total). total_lbf is the whole load, not per inch.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "total_lbf"
+          ],
+          "properties": {
+            "type": {
+              "const": "distributed"
+            },
+            "total_lbf": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          }
+        }
+      ]
     },
     "hand_check": {
-      "description": "Beam-bending cross-check at one station: sigma = M c / I with M = |P| (x_load - x_station) by statics.",
+      "description": "Beam-bending cross-check at one station: sigma = M c / I with M from statics (a tip force, or a load spread evenly along the cantilever).",
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "beam_axis", "load_axis", "station", "load_station", "fiber", "I_in4", "c_in"],
+      "required": [
+        "kind",
+        "beam_axis",
+        "load_axis",
+        "station",
+        "load_station",
+        "fiber",
+        "I_in4",
+        "c_in"
+      ],
       "properties": {
-        "kind": { "const": "beam_bending" },
-        "beam_axis": { "enum": ["x", "y", "z"] },
-        "load_axis": { "enum": ["x", "y", "z"] },
-        "station": { "type": "number" },
-        "load_station": { "type": "number" },
+        "kind": {
+          "const": "beam_bending"
+        },
+        "beam_axis": {
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        "load_axis": {
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        "station": {
+          "type": "number"
+        },
+        "load_station": {
+          "type": "number"
+        },
         "fiber": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["axis", "value"],
-          "properties": { "axis": { "enum": ["x", "y", "z"] }, "value": { "type": "number" } }
+          "required": [
+            "axis",
+            "value"
+          ],
+          "properties": {
+            "axis": {
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            "value": {
+              "type": "number"
+            }
+          }
         },
-        "fiber_band": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
-        "I_in4": { "type": "number", "exclusiveMinimum": 0 },
-        "c_in": { "type": "number", "exclusiveMinimum": 0 },
+        "fiber_band": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "I_in4": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "c_in": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
         "tip_deflection": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["length_in", "area_in2"],
+          "required": [
+            "length_in",
+            "area_in2"
+          ],
           "properties": {
-            "length_in": { "type": "number", "exclusiveMinimum": 0 },
-            "area_in2": { "type": "number", "exclusiveMinimum": 0 },
-            "shear_coefficient": { "type": "number", "exclusiveMinimum": 0, "default": 0.8333333333333334 }
+            "length_in": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "area_in2": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "shear_coefficient": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "default": 0.8333333333333334
+            }
           }
+        },
+        "load_kind": {
+          "enum": [
+            "tip",
+            "distributed"
+          ],
+          "default": "tip"
+        },
+        "section": {
+          "enum": [
+            "rectangle",
+            "round"
+          ],
+          "default": "rectangle"
         }
       }
     }
