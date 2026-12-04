@@ -17,7 +17,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import PIPELINE_VERSION
+from . import LOCAL_SERVICE_NAME, PIPELINE_VERSION
 from .materials import MaterialDataError
 from .mesh import GeometryError
 from .pipeline import PipelineError, run_fea
@@ -86,7 +86,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self._origin_ok():
             self._send(403, {"error": "origin not allowed"})
         elif self.path == "/health":
-            self._send(200, {"ok": True, "pipeline": PIPELINE_VERSION})
+            self._send(
+                200,
+                {
+                    "ok": True,
+                    "service": LOCAL_SERVICE_NAME,
+                    "version": PIPELINE_VERSION,
+                    "pipeline": PIPELINE_VERSION,
+                },
+            )
         else:
             self._send(404, {"error": "not found"})
 
