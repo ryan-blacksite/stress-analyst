@@ -15,7 +15,7 @@ import numpy as np
 
 from stress_fea.materials import MaterialDataError, lookup_material
 from stress_fea.mesh import mesh_step
-from stress_fea.pipeline import run_fea
+from stress_fea.pipeline import PipelineError, _geometry_digest, run_fea
 from stress_fea.spec import SpecError, load_spec
 from stress_fea.templates import build_template_step, hand_check_for
 
@@ -55,6 +55,39 @@ class SpecTests(unittest.TestCase):
         defaults_on_step["supports"] = "template_default"
         with self.assertRaises(SpecError):
             load_spec(defaults_on_step)
+
+
+class GuardTests(unittest.TestCase):
+    def test_zero_force_is_rejected_before_anything_runs(self):
+        spec = copy.deepcopy(BENCHMARK)
+        spec["loads"][0]["total_lbf"] = [0, 0, 0]
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(PipelineError, "zero force"):
+                run_fea(spec, Path(tmp) / "runs")
+            self.assertFalse((Path(tmp) / "runs").exists())
+
+    def test_cantilever_hand_check_only_with_matching_supports(self):
+        params = BENCHMARK["geometry"]["params"]
+        loads = BENCHMARK["loads"]
+        root = [{"type": "fixed", "face": {"axis": "x", "side": "min"}}]
+        check, _ = hand_check_for("cantilever_beam", params, loads, root)
+        self.assertIsNotNone(check)
+        bottom = [{"type": "fixed", "face": {"axis": "z", "side": "min"}}]
+        check, reason = hand_check_for("cantilever_beam", params, loads, bottom)
+        self.assertIsNone(check)
+        self.assertIn("supports differ", reason)
+        both = root + [{"type": "fixed", "face": {"axis": "x", "side": "max"}}]
+        self.assertIsNone(hand_check_for("cantilever_beam", params, loads, both)[0])
+
+    def test_run_identity_follows_step_file_contents(self):
+        geometry = {"source": "step", "step_file": "part.step"}
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = Path(tmp)
+            (inputs / "part.step").write_bytes(b"ISO-10303-21; rev A")
+            first = _geometry_digest(geometry, inputs)
+            (inputs / "part.step").write_bytes(b"ISO-10303-21; rev B")
+            self.assertNotEqual(first, _geometry_digest(geometry, inputs))
+        self.assertEqual(_geometry_digest({"source": "template", "template": "cantilever_beam"}, None), "")
 
 
 class MeshTests(unittest.TestCase):

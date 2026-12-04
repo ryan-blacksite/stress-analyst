@@ -129,10 +129,20 @@ def template_defaults(template: str, params: dict) -> dict:
     }
 
 
-def hand_check_for(template: str, params: dict, loads: list[dict]) -> tuple[dict | None, str | None]:
-    """Builds the job spec's hand_check for a template, or explains why the loads don't fit beam theory."""
+def _support_faces(supports: list[dict]) -> set[tuple[str, str]]:
+    return {(s["face"]["axis"], s["face"]["side"]) for s in supports}
+
+
+def hand_check_for(
+    template: str, params: dict, loads: list[dict], supports: list[dict] | None = None
+) -> tuple[dict | None, str | None]:
+    """Builds the job spec's hand_check for a template, or explains why the loads or supports don't fit beam theory.
+    supports=None means the template's own supports; any other set must match them, because the formulas assume it."""
     defaults = template_defaults(template, params)
     beam = defaults["beam"]
+    if supports is not None and _support_faces(supports) != _support_faces(defaults["supports"]):
+        fixed = ", ".join(f"{axis} {side}" for axis, side in sorted(_support_faces(defaults["supports"])))
+        return None, f"the cantilever formulas assume the part is fixed on its {fixed} face only, and these supports differ"
     if len(loads) != 1 or loads[0]["face"] != defaults["load_face"]:
         return None, "the hand check covers one force on the template's load face (x max) only"
     fx, fy, fz = loads[0]["total_lbf"]
