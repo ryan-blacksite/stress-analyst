@@ -1,5 +1,5 @@
 # Build environment for the Windows local solver (fea/windows/build.py). CalculiX comes from conda-forge; the Python
-# packages match fea/requirements.txt.
+# packages match fea/requirements.txt; pefile comes with PyInstaller.
 name: stress-solver
 channels:
   - conda-forge
@@ -13,4 +13,3 @@ dependencies:
       - "numpy>=1.26,<3"
       - "jsonschema>=4.10,<5"
       - pyinstaller==6.11.1
-      - pefile==2024.8.26
