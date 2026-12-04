@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Dirent, promises as fs } from 'node:fs';
 import * as path from 'node:path';
 
-import { openRouterFetch } from './openrouter';
+import { openRouterFetch } from './openrouter.ts';
 import type {
   EmbeddingResponse,
   KnowledgeChunk,
@@ -16,6 +16,13 @@ const CACHE_FILE = path.join(CACHE_DIR, 'stress-analyst-knowledge.json');
 const EMBEDDING_MODEL = process.env.STRESS_ANALYST_EMBEDDING_MODEL ?? 'openai/text-embedding-3-small';
 const RERANK_MODEL = 'cohere/rerank-4-fast';
 const DEFAULT_TOP_K = 4;
+const EMBEDDING_BATCH_SIZE = 64;
+/**
+ * On Vercel the function must never embed the whole library on a user's request: it takes minutes. The build embeds it
+ * once (scripts/build-vercel-output.ts) and ships the cache file; if that file is missing, retrieval is skipped and the
+ * analyst runs without reference excerpts rather than stuffing the whole library into the prompt.
+ */
+const PREBUILT_ONLY = Boolean(process.env.VERCEL);
 
 interface KnowledgeDocument {
   absolutePath: string;
@@ -227,13 +234,62 @@ async function rerankScoredChunks(
   }
 }
 
+async function embedBatch(texts: string[]): Promise<number[][]> {
+  const response = await openRouterFetch<EmbeddingResponse>('/embeddings', {
+    model: EMBEDDING_MODEL,
+    input: texts,
+  });
+  const vectors = (response.data ?? []).map((item) => item.embedding);
+  if (vectors.length !== texts.length || vectors.some((vector) => !vector?.length)) {
+    throw new Error(`Embedding response returned ${vectors.length} vectors for ${texts.length} inputs.`);
+  }
+  return vectors;
+}
+
+async function knowledgeHash(documents: KnowledgeDocument[]): Promise<string> {
+  const hashInput = documents
+    .map((document) => `${document.relativePath}\n${document.content}`)
+    .join('\n\n===\n\n');
+  return hashContent(hashInput);
+}
+
+async function embedDocuments(documents: KnowledgeDocument[]): Promise<KnowledgeChunk[]> {
+  const pending: Array<{ heading: string; text: string }> = [];
+  for (const document of documents) {
+    for (const section of splitByHeadings(document.content)) {
+      pending.push({
+        heading: `${document.relativePath} :: ${section.heading}`,
+        text: `Source: ${document.relativePath}\n\n${section.text}`,
+      });
+    }
+  }
+
+  const chunks: KnowledgeChunk[] = [];
+  for (let start = 0; start < pending.length; start += EMBEDDING_BATCH_SIZE) {
+    const batch = pending.slice(start, start + EMBEDDING_BATCH_SIZE);
+    const vectors = await embedBatch(batch.map((item) => item.text));
+    batch.forEach((item, index) => chunks.push({ ...item, embedding: vectors[index] }));
+  }
+  return chunks;
+}
+
+/** Embeds the knowledge library and writes the cache file, unless a cache for the same content already exists. */
+export async function buildKnowledgeCache(): Promise<{ chunks: number; reused: boolean }> {
+  const documents = await readKnowledgeDocuments();
+  const hash = await knowledgeHash(documents);
+  const persisted = await loadPersistedCache(hash);
+  if (persisted?.length) {
+    return { chunks: persisted.length, reused: true };
+  }
+  const chunks = await embedDocuments(documents);
+  await persistCache(hash, chunks);
+  return { chunks: chunks.length, reused: false };
+}
+
 async function initializeKnowledge(): Promise<KnowledgeChunk[] | null> {
   try {
     const documents = await readKnowledgeDocuments();
-    const hashInput = documents
-      .map((document) => `${document.relativePath}\n${document.content}`)
-      .join('\n\n===\n\n');
-    const hash = hashContent(hashInput);
+    const hash = await knowledgeHash(documents);
     const persisted = await loadPersistedCache(hash);
 
     if (persisted?.length) {
@@ -241,22 +297,12 @@ async function initializeKnowledge(): Promise<KnowledgeChunk[] | null> {
       return persisted;
     }
 
-    const chunks: KnowledgeChunk[] = [];
-
-    for (const document of documents) {
-      const sections = splitByHeadings(document.content);
-
-      for (const section of sections) {
-        const chunkText = `Source: ${document.relativePath}\n\n${section.text}`;
-        const embedding = await embedText(chunkText);
-        chunks.push({
-          heading: `${document.relativePath} :: ${section.heading}`,
-          text: chunkText,
-          embedding,
-        });
-      }
+    if (PREBUILT_ONLY) {
+      console.error('[stress-analyst/knowledgeBase] No prebuilt knowledge cache in this deployment; answering without reference excerpts.');
+      return null;
     }
 
+    const chunks = await embedDocuments(documents);
     chunkCache = chunks;
     await persistCache(hash, chunks);
     return chunks;
@@ -275,7 +321,7 @@ export async function retrieveRelevantAnalysisReferences(
   }
 
   const chunks = chunkCache ?? (await initPromise);
-  const knowledgeText = await readKnowledgeText().catch(() => '');
+  const knowledgeText = PREBUILT_ONLY ? '' : await readKnowledgeText().catch(() => '');
 
   if (!chunks?.length) {
     return {

@@ -21,10 +21,33 @@ function url(path: string): string {
   return `${API_URL.replace(/\/$/, '')}${path}`;
 }
 
-function authHeaders(init?: HeadersInit): Headers {
+const ACCESS_CODE_KEY = 'stress-analyst-access-code';
+
+/** The chat endpoint on Vercel asks for an access code; the page asks for it once and keeps it on this device. */
+function readAccessCode(): string {
+  try {
+    return window.localStorage.getItem(ACCESS_CODE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function askForAccessCode(): string {
+  const code = (window.prompt('Enter the Stress Analyst access code') ?? '').trim();
+  try {
+    if (code) window.localStorage.setItem(ACCESS_CODE_KEY, code);
+    else window.localStorage.removeItem(ACCESS_CODE_KEY);
+  } catch {
+    // Storage blocked: the code still works for this request.
+  }
+  return code;
+}
+
+function authHeaders(init?: HeadersInit, accessCode = readAccessCode()): Headers {
   const headers = new Headers(init);
-  if (API_BEARER_TOKEN) {
-    headers.set('Authorization', `Bearer ${API_BEARER_TOKEN}`);
+  const token = accessCode || API_BEARER_TOKEN;
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
   }
   return headers;
 }
@@ -170,6 +193,7 @@ function handleProgressiveChunk(
 
 async function postStressChat(body: {
   message: string;
+  history?: Array<{ role: string; content: string }>;
   conversationId?: string;
   workspaceId?: string;
   attachment?: MessageAttachment;
@@ -177,11 +201,17 @@ async function postStressChat(body: {
   onPlanReady?: (plan: any) => void;
   onStepStatus?: (status: ReportStepStatus) => void;
 }): Promise<StressChatResult> {
-  const res = await fetch(url(`${STRESS_ANALYST_BASE}/chat`), {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(body),
-  });
+  const request = (accessCode?: string) =>
+    fetch(url(`${STRESS_ANALYST_BASE}/chat`), {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }, accessCode),
+      body: JSON.stringify(body),
+    });
+  let res = await request();
+  if (res.status === 401) {
+    const code = askForAccessCode();
+    if (code) res = await request(code);
+  }
 
   if (!res.ok) {
     const text = await res.text().catch(() => '');
@@ -356,7 +386,7 @@ export async function saveAnalysisFile(
 }
 
 export async function sendChatMessage(
-  _history: ChatMessage[],
+  history: ChatMessage[],
   message: string,
   attachment?: MessageAttachment,
   onToolResult?: (execution: StressToolExecution) => void,
@@ -365,6 +395,9 @@ export async function sendChatMessage(
 ): Promise<ChatMessage> {
   const result = await postStressChat({
     message,
+    history: history
+      .filter((entry) => entry.role === 'user' || entry.role === 'assistant')
+      .map((entry) => ({ role: entry.role, content: entry.content })),
     conversationId: activeConversationId ?? undefined,
     workspaceId: WORKSPACE_ID,
     attachment,
