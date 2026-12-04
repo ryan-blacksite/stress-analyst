@@ -1,0 +1,40 @@
+# Temporary: checks the released solver the way Ryan's PC sees it. Deleted after the fix lands.
+name: Diagnose local solver (temporary)
+on:
+  push:
+    branches: [bridget/fea-diagnose]
+jobs:
+  diagnose:
+    runs-on: windows-latest
+    steps:
+      - name: Site chat endpoint answers (no code -> 401 means the access code is set; 503 means it is not)
+        shell: pwsh
+        run: |
+          try { Invoke-WebRequest -Method Post -Uri https://stress-analyst.vercel.app/api/stress-analyst/chat -ContentType 'application/json' -Body '{"messages":[{"role":"user","content":"hi"}]}' -UseBasicParsing } catch { "status: " + $_.Exception.Response.StatusCode.value__; $r = New-Object IO.StreamReader($_.Exception.Response.GetResponseStream()); $r.ReadToEnd() }
+      - name: Download the released exe like a browser would
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://github.com/ryan-blacksite/stress-analyst/releases/download/local-solver/StressAnalystSolver.exe -OutFile StressAnalystSolver.exe -UseBasicParsing
+          Get-Item StressAnalystSolver.exe | Format-List Name,Length
+          Get-AuthenticodeSignature StressAnalystSolver.exe | Format-List Status,StatusMessage
+      - name: Microsoft Defender verdict with current signatures
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Get-MpComputerStatus | Format-List AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -SignatureUpdate
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File "$PWD\StressAnalystSolver.exe" -DisableRemediation
+          "exit code: $LASTEXITCODE (0 = clean, 2 = threat found)"
+          Get-MpThreatDetection | Format-List
+      - name: Exe starts and answers the site's health check
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\StressAnalystSolver.exe -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 2
+            try { $h = Invoke-WebRequest -Uri http://127.0.0.1:18765/health -Headers @{Origin='https://stress-analyst.vercel.app'} -UseBasicParsing; $h.Headers | Out-String; $h.Content; $ok = $true; break } catch {}
+          }
+          Get-Content out.txt, err.txt
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "solver never answered" }
