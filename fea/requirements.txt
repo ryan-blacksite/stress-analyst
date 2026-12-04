@@ -1,0 +1,7 @@
+# SAF-529 FEA pipeline, Python side. The container installs gmsh, numpy and jsonschema from Ubuntu 24.04's apt
+# (same versions on amd64 and arm64; PyPI has no arm64 gmsh wheel) and only meshio from PyPI.
+# For a local run outside the container, these pins match what the tests were run with.
+gmsh==4.13.1
+meshio==5.3.5
+numpy>=1.26,<3
+jsonschema>=4.10,<5

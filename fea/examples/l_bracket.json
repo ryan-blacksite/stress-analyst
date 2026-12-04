@@ -1,0 +1,14 @@
+{
+  "spec_version": "1",
+  "name": "L-bracket, 2024-T351, 100 lbf down at the arm tip",
+  "geometry": {
+    "source": "template",
+    "template": "l_bracket",
+    "params": { "arm_length_in": 4, "leg_height_in": 3, "width_in": 1.5, "thickness_in": 0.25, "fillet_radius_in": 0.125 }
+  },
+  "material": "2024-T351",
+  "temperature_f": 70,
+  "supports": "template_default",
+  "loads": [{ "type": "force", "face": { "axis": "x", "side": "max" }, "total_lbf": [0, 0, -100] }],
+  "load_level": "limit"
+}

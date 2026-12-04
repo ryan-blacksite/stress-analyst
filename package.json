@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "test": "node --experimental-strip-types --test src/server/*.test.ts",
+    "test:fea": "cd fea && python3 -m unittest discover -s tests",
     "scrape:abbott": "node --experimental-strip-types scripts/scrape-abbott.ts",
     "scrape:references": "node --experimental-strip-types scripts/scrape-references.ts"
   },

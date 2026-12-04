@@ -29,7 +29,8 @@ Operating rules:
 8. If the user cannot be answered confidently from the available references and tools, respond with JSON only in this exact shape:
 {"type":"flagged_for_review","question":"<brief unresolved question>","timestamp":"<ISO-8601 timestamp>"}
 9. Never wrap that JSON in markdown fences.
-10. Keep the final answer concise and technically grounded.`;
+10. Keep the final answer concise and technically grounded.
+11. For a finite element analysis, call run_fea with a job spec built from what the user gave. Never write solver input, geometry code or FEA results yourself. If the user gave no supports, use "template_default" and say at the top that the supports were assumed. Present the returned report's numbers exactly as returned; if its verdict says NOT VALID, say so and do not quote the margins as usable.`;
 
 function buildSystemPrompt(referenceContext: string): string {
   if (!referenceContext.trim()) {
