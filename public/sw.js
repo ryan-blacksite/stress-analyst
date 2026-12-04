@@ -29,8 +29,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // Never cache API calls — they must hit the network.
-  if (url.pathname.startsWith('/api/')) return;
+  // Never cache API calls or the local solver's status — they must hit the network (the local solver serves this page
+  // itself, so its /health is same-origin there, and a cached answer would say it is running after it has stopped).
+  if (url.pathname.startsWith('/api/') || url.pathname === '/health' || url.pathname === '/run_fea') return;
 
   // Navigation requests: network first, fall back to cached index for offline.
   if (req.mode === 'navigate') {

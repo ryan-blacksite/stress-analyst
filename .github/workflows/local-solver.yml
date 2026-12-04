@@ -6,10 +6,10 @@ name: Local solver (Windows)
 
 on:
   pull_request:
-    paths: ['fea/**', 'src/**', 'index.html', 'package*.json', 'vite.config.*', '.github/workflows/local-solver.yml']
+    paths: ['fea/**', 'src/**', 'public/**', 'index.html', 'package*.json', 'vite.config.*', '.github/workflows/local-solver.yml']
   push:
     branches: [main]
-    paths: ['fea/**', 'src/**', 'index.html', 'package*.json', 'vite.config.*', '.github/workflows/local-solver.yml']
+    paths: ['fea/**', 'src/**', 'public/**', 'index.html', 'package*.json', 'vite.config.*', '.github/workflows/local-solver.yml']
   workflow_dispatch:
 
 concurrency:

@@ -49,6 +49,15 @@ def _health_on_port(port: int) -> dict | None:
         return None
 
 
+def _serves_page(port: int) -> bool:
+    """True when the solver on this port serves the Stress Analyst page (older versions answered /health only)."""
+    try:
+        with urllib.request.urlopen(f"http://{LOCAL_HOST}:{port}/", timeout=2) as res:
+            return res.status == 200 and b'id="root"' in res.read(64 * 1024)
+    except (OSError, urllib.error.URLError, ValueError):
+        return False
+
+
 def _port_status(port: int, service_name: str) -> str:
     """Return 'free', 'solver', or 'other'."""
     if not _port_in_use(port):
@@ -94,6 +103,13 @@ def main() -> int:
     from .solver import SolverError, ccx_version
 
     match _port_status(port, LOCAL_SERVICE_NAME):
+        case "solver" if not _serves_page(port):
+            print(
+                "An older Stress Analyst solver is still running. Close its window (or restart the PC), "
+                "then open this one again."
+            )
+            _pause()
+            return 1
         case "solver":
             page = f"http://{LOCAL_HOST}:{port}/"
             print(f"Stress Analyst is already running. Opening {page} in your browser. You can close this window.")
