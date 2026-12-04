@@ -1,0 +1,85 @@
+"""
+Purpose: the Stress Analyst local solver, the program a user double-clicks on their own PC so FEA runs there for free.
+Owns: main(), which finds the bundled CalculiX, picks a runs folder in the user's profile, checks the port, and serves the
+  pipeline on 127.0.0.1:8765 for the Stress Analyst page to call from the browser.
+Notes: binds to loopback only, so nothing outside the PC can reach it, and the server's origin check keeps other websites
+  out. In the Windows build (PyInstaller, fea/windows/), ccx.exe and its DLLs sit in a "ccx" folder next to the code.
+"""
+from __future__ import annotations
+
+import os
+import socket
+import sys
+from pathlib import Path
+
+LOCAL_HOST = "127.0.0.1"
+LOCAL_PORT = 8765
+SITE_URL = "https://stress-analyst.vercel.app"
+
+
+def _bundle_dir() -> Path | None:
+    base = getattr(sys, "_MEIPASS", None)
+    return Path(base) if base else None
+
+
+def _runs_dir() -> Path:
+    root = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(root) / "StressAnalystSolver" / "runs"
+
+
+def _port_in_use(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex((LOCAL_HOST, port)) == 0
+
+
+def _pause() -> None:
+    # A double-clicked console window closes the moment the program ends; keep a message readable.
+    if _bundle_dir() is not None and sys.stdin and sys.stdin.isatty():
+        try:
+            input("Press Enter to close this window.")
+        except EOFError:
+            pass
+
+
+def main() -> int:
+    bundle = _bundle_dir()
+    if bundle is not None:
+        ccx = bundle / "ccx" / ("ccx.exe" if os.name == "nt" else "ccx")
+        if ccx.exists():
+            os.environ.setdefault("CCX_BIN", str(ccx))
+    os.environ.setdefault("FEA_RUNS_DIR", str(_runs_dir()))
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    port = int(os.environ.get("FEA_PORT", LOCAL_PORT))
+
+    if _port_in_use(port):
+        print(f"The Stress Analyst local solver is already running (port {port} is in use). You can close this window.")
+        _pause()
+        return 0
+
+    from . import PIPELINE_VERSION
+    from .server import serve
+    from .solver import SolverError, ccx_version
+
+    try:
+        solver = ccx_version()
+    except (OSError, SolverError) as exc:
+        print(f"The solver could not start: {exc}")
+        _pause()
+        return 1
+
+    Path(os.environ["FEA_RUNS_DIR"]).mkdir(parents=True, exist_ok=True)
+    print("Stress Analyst local solver is running.")
+    print(f"  Pipeline {PIPELINE_VERSION}, {solver}")
+    print(f"  Results are saved in {os.environ['FEA_RUNS_DIR']}")
+    print(f"  Open {SITE_URL} and ask for an FEA run. Leave this window open while you use it.")
+    print("  Close this window to stop the solver.", flush=True)
+    try:
+        serve(LOCAL_HOST, port)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

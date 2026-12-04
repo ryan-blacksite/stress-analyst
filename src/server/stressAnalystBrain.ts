@@ -1,9 +1,11 @@
 import { retrieveRelevantAnalysisReferences } from './knowledgeBase';
 import { openRouterFetch, withToolCapableRouting } from './openrouter';
+import { feaResultFromReply, type FeaServiceReply } from './feaTool';
 import { STRESS_ANALYST_TOOL_DEFINITIONS, executeStressTool } from './stressTools';
 import type {
   ChatMessage,
   FlaggedForReview,
+  LoopOptions,
   OpenRouterChatResponse,
   OpenRouterMessage,
   StressAnalystResponse,
@@ -74,9 +76,17 @@ async function callChat(messages: OpenRouterMessage[]): Promise<OpenRouterChatRe
   }));
 }
 
+/** run_fea goes to the user's PC when no server-side FEA service is set and the page found the local solver running. */
+function runsOnLocalSolver(toolName: string, options: LoopOptions): boolean {
+  return toolName === 'run_fea' && Boolean(options.localFea || options.localToolResult) && !process.env.FEA_SERVICE_URL?.trim();
+}
+
+const LOCAL_TOOL_CALL_ID = 'local_run_fea';
+
 export async function runStressAnalystLoop(
   messages: ChatMessage[],
   now = new Date(),
+  options: LoopOptions = {},
 ): Promise<StressAnalystResponse> {
   const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user')?.content ?? '';
   const knowledgeContext = await retrieveRelevantAnalysisReferences(latestUserMessage, 4);
@@ -95,6 +105,21 @@ export async function runStressAnalystLoop(
   ];
 
   const toolExecutions: ToolExecutionResult[] = [];
+
+  // Second leg of a turn whose run_fea ran on the user's PC: replay the call and its result, then let the model continue.
+  if (options.localToolResult) {
+    const { args, reply } = options.localToolResult;
+    const result = feaResultFromReply(reply as FeaServiceReply);
+    toolExecutions.push(result);
+    conversation.push(
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: LOCAL_TOOL_CALL_ID, type: 'function', function: { name: 'run_fea', arguments: JSON.stringify(args) } }],
+      },
+      { role: 'tool', tool_call_id: LOCAL_TOOL_CALL_ID, name: 'run_fea', content: JSON.stringify(result) },
+    );
+  }
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const response = await callChat(conversation);
@@ -131,12 +156,30 @@ export async function runStressAnalystLoop(
       tool_calls: toolCalls,
     });
 
+    const localCall = toolCalls.find((call) => runsOnLocalSolver(call.function.name, options));
+    if (localCall && !options.localToolResult) {
+      let args: Record<string, unknown> = {};
+      try {
+        args = localCall.function.arguments ? JSON.parse(localCall.function.arguments) as Record<string, unknown> : {};
+      } catch {
+        args = {};
+      }
+      return { type: 'local_tool_request', toolName: 'run_fea', args, toolExecutions };
+    }
+
     for (const toolCall of toolCalls) {
       let result: ToolExecutionResult;
 
       try {
         const args = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) as Record<string, unknown> : {};
-        result = await executeStressTool(toolCall.function.name, args);
+        result = runsOnLocalSolver(toolCall.function.name, options)
+          ? {
+            toolName: 'run_fea',
+            summary: 'run_fea already ran on the local solver for this message; use that result. Ask the user before running another.',
+            status: 'INFO',
+            data: {},
+          }
+          : await executeStressTool(toolCall.function.name, args);
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unknown tool error';
         result = {

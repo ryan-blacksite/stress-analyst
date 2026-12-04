@@ -6,6 +6,6 @@ import { createChatHttpHandler } from '../chatHandler';
 import { runStressAnalystLoop } from '../stressAnalystBrain';
 
 export default createChatHttpHandler({
-  loop: (messages) => runStressAnalystLoop(messages),
+  loop: (messages, options) => runStressAnalystLoop(messages, new Date(), options),
   accessCode: () => process.env.STRESS_ANALYST_ACCESS_CODE,
 });

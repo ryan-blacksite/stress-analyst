@@ -21,6 +21,7 @@ import type {
   StressCheck,
   StressToolExecution,
 } from '../types';
+import { LocalSolverBadge } from './LocalSolverBadge';
 import './Workspace.css';
 
 const WELCOME: ChatMessage = {
@@ -1041,6 +1042,7 @@ export default function Workspace() {
           <span className="ws__mark" aria-hidden="true" />
           <span className="ws__brand-text">Stress Analyst</span>
         </Link>
+        <LocalSolverBadge />
       </header>
 
       <main className="ws__body">

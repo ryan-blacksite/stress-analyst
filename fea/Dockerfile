@@ -17,7 +17,7 @@ RUN apt-get update \
  && apt-get purge -y python3-pip && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
 
-# Hugging Face Spaces run the container as uid 1000; ubuntu:24.04 ships a user with that uid, so replace it.
+# Run as a non-root user (uid 1000); ubuntu:24.04 ships a user with that uid, so replace it.
 RUN userdel --remove ubuntu && useradd --create-home --uid 1000 fea
 WORKDIR /app
 COPY stress_fea ./stress_fea

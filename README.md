@@ -16,7 +16,7 @@ Open https://stress-analyst.vercel.app, go to the workspace, and describe the pa
 `npm run vercel-build` (set as the build command in vercel.json) builds the page and the chat backend together into `.vercel/output`, so nothing else has to run for the site to answer. Set these in the Vercel project:
 1. `OPENROUTER_API_KEY`, needed at build time too, to embed the reference library once per build.
 2. `STRESS_ANALYST_ACCESS_CODE`: the code the page asks for. With none set, the chat endpoint refuses every request.
-3. `FEA_SERVICE_URL` and `FEA_SERVICE_TOKEN`: where the FEA container from `fea/` runs. Without them the analyst still answers hand calcs and says FEA isn't connected.
+FEA runs on the user's own PC through the local solver (see `fea/README.md`), so nothing else is hosted. `FEA_SERVICE_URL` and `FEA_SERVICE_TOKEN` are only for a self-hosted FEA container.
 
 ## Environment
 Set `OPENROUTER_API_KEY` before using the server-side intelligence layer.

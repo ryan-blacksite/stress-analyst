@@ -1,3 +1,6 @@
 runs/
 __pycache__/
 *.pyc
+windows/build/
+windows/dist/
+windows/stage/

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
-import { RUN_FEA_TOOL_DEFINITION, runFea } from './feaTool.ts';
+import { RUN_FEA_TOOL_DEFINITION, feaResultFromReply, runFea } from './feaTool.ts';
 
 const spec = JSON.parse(readFileSync(new URL('../../fea/examples/cantilever_benchmark.json', import.meta.url), 'utf8'));
 
@@ -22,7 +22,7 @@ test('without FEA_SERVICE_URL nothing is sent and the model is told no analysis 
   const result = await runFea(spec, (async () => { called = true; return new Response('{}'); }) as typeof fetch);
   assert.equal(called, false);
   assert.equal(result.status, 'INFO');
-  assert.match(result.summary, /not connected/);
+  assert.match(result.summary, /local solver is not running/);
 });
 
 test('posts only the job spec with the token and returns the report and governing margin', async () => {
@@ -84,4 +84,16 @@ test('gives up inside the time limit and says the service could not be reached',
   assert.equal(calls, 1);
   assert.equal(result.status, 'INFO');
   assert.match(result.summary, /could not be reached: service answered 503/);
+});
+
+test('a local solver reply maps to the same result as the service reply', () => {
+  const result = feaResultFromReply({
+    results: { verdict: 'PASS', valid: true, margins: [{ check: 'yield', margin: 0.5, status: 'PASS' }] },
+    report_markdown: '# r',
+  });
+  assert.equal(result.status, 'PASS');
+  assert.equal(result.governingMargin, 0.5);
+  const failed = feaResultFromReply({ error: 'The job spec is not valid' });
+  assert.equal(failed.status, 'INFO');
+  assert.match(failed.summary, /not valid/);
 });

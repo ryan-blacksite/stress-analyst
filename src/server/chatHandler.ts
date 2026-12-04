@@ -2,7 +2,9 @@
  * Purpose: the web page's chat endpoint (POST /api/stress-analyst/chat), so the Stress Analyst site works on its own
  *   without a separate backend.
  * Owns: request checks (access code, body shape), mapping the analyst's tool results to what the page renders, and the
- *   server-sent-events reply the page's client reads (data: {chunk | toolExecutions | error}, then [DONE]).
+ *   server-sent-events reply the page's client reads (data: {chunk | toolExecutions | localToolRequest | error}, then [DONE]).
+ *   A localToolRequest asks the page to run an FEA job on the user's local solver and send the turn again with its reply
+ *   as localToolResult.
  * Notes: The analyst loop is injected so this file stays free of network code and runs under `node --test`.
  *   The access code is required: with no STRESS_ANALYST_ACCESS_CODE set, the endpoint refuses every request, because an
  *   open endpoint would let anyone spend the OpenRouter key and the FEA service.
@@ -10,7 +12,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import type { ChatMessage, StressAnalystResponse, ToolExecutionResult } from './types.ts';
+import type { ChatMessage, LocalToolResult, LoopOptions, StressAnalystResponse, ToolExecutionResult } from './types.ts';
 
 export const MAX_MESSAGE_CHARS = 20_000;
 export const MAX_HISTORY_MESSAGES = 40;
@@ -21,6 +23,12 @@ export interface ChatRequestBody {
   message: string;
   history: ChatMessage[];
   conversationId?: string;
+  localFea?: boolean;
+  localToolResult?: LocalToolResult;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 export type ParseResult = { ok: true; body: ChatRequestBody } | { ok: false; error: string };
@@ -45,7 +53,16 @@ export function parseChatBody(raw: unknown): ParseResult {
   }
 
   const conversationId = typeof input.conversationId === 'string' ? input.conversationId.slice(0, 100) : undefined;
-  return { ok: true, body: { message, history, conversationId } };
+  const body: ChatRequestBody = { message, history, conversationId };
+  if (input.localFea === true) body.localFea = true;
+  if (input.localToolResult !== undefined) {
+    const local = input.localToolResult;
+    if (!isRecord(local) || local.toolName !== 'run_fea' || !isRecord(local.args) || !isRecord(local.reply)) {
+      return { ok: false, error: 'localToolResult must be {toolName:"run_fea", args:{...}, reply:{...}}.' };
+    }
+    body.localToolResult = { toolName: 'run_fea', args: local.args, reply: local.reply };
+  }
+  return { ok: true, body };
 }
 
 export type AccessResult = { ok: true } | { ok: false; status: 401 | 503; error: string };
@@ -86,6 +103,7 @@ export function toClientExecution(result: ToolExecutionResult, index: number) {
 export interface ChatReply {
   content: string;
   toolExecutions: ReturnType<typeof toClientExecution>[];
+  localToolRequest?: { toolName: 'run_fea'; args: Record<string, unknown> };
 }
 
 export function replyFromResponse(response: StressAnalystResponse): ChatReply {
@@ -95,13 +113,23 @@ export function replyFromResponse(response: StressAnalystResponse): ChatReply {
       toolExecutions: [],
     };
   }
+  if (response.type === 'local_tool_request') {
+    return {
+      content: '',
+      toolExecutions: response.toolExecutions.map(toClientExecution),
+      localToolRequest: { toolName: response.toolName, args: response.args },
+    };
+  }
   return { content: response.answer, toolExecutions: response.toolExecutions.map(toClientExecution) };
 }
 
-export type AnalystLoop = (messages: ChatMessage[]) => Promise<StressAnalystResponse>;
+export type AnalystLoop = (messages: ChatMessage[], options: LoopOptions) => Promise<StressAnalystResponse>;
 
 export async function runChat(body: ChatRequestBody, loop: AnalystLoop): Promise<ChatReply> {
-  const response = await loop([...body.history, { role: 'user', content: body.message }]);
+  const options: LoopOptions = {};
+  if (body.localFea) options.localFea = true;
+  if (body.localToolResult) options.localToolResult = body.localToolResult;
+  const response = await loop([...body.history, { role: 'user', content: body.message }], options);
   return replyFromResponse(response);
 }
 
@@ -166,7 +194,8 @@ export function createChatHttpHandler(deps: ChatHandlerDeps) {
       if (parsed.body.conversationId) send({ conversationId: parsed.body.conversationId });
       const reply = await runChat(parsed.body, deps.loop);
       if (reply.toolExecutions.length > 0) send({ toolExecutions: reply.toolExecutions });
-      send({ chunk: reply.content });
+      if (reply.localToolRequest) send({ localToolRequest: reply.localToolRequest });
+      else send({ chunk: reply.content });
     } catch (error) {
       console.error('[stress-analyst/chat] Analyst run failed:', error);
       send({ error: error instanceof Error ? error.message : 'The analyst run failed.' });
