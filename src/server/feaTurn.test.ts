@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { BAR, driveTurn, RYAN_ROOT_STRESS, RYAN_ROUND_BAR } from '../../scripts/fea-turn-harness.ts';
+import { BAR, driveTurn, RYAN_REPORT_MODE_PROMPT, RYAN_ROOT_STRESS, RYAN_ROUND_BAR } from '../../scripts/fea-turn-harness.ts';
 import { feaRunCompleted, prepareFeaJob } from './feaSpec.ts';
-import { describeFeaModel, todayIso, withFeaOutcome } from './stressAnalystBrain.ts';
+import { answerFromResults, describeFeaModel, todayIso, withFeaOutcome, withoutModeNote } from './stressAnalystBrain.ts';
 
 delete process.env.FEA_SERVICE_URL;
 
@@ -151,4 +151,26 @@ test('after FEA, the answer says what was modeled and checks it against the hand
 test("today's date is US Central, not the server's UTC day", () => {
   assert.equal(todayIso(new Date('2026-12-05T03:00:00Z')), '2026-12-04');
   assert.equal(todayIso(new Date('2026-12-04T18:00:00Z')), '2026-12-04');
+});
+
+test('the Report Mode note is not part of the question', () => {
+  assert.ok(withoutModeNote(RYAN_REPORT_MODE_PROMPT).startsWith('Run an FEA on a 12 inch long'));
+  assert.equal(withoutModeNote('[CHAT_MODE: be short]\n\nhi'), 'hi');
+  assert.equal(withoutModeNote('no note here'), 'no note here');
+});
+
+for (const afterResults of ['convergence_loop', 'empty'] as const) {
+  test(`Report Mode: FEA results still become the answer when the model ${afterResults === 'empty' ? 'writes nothing' : 'keeps asking for finer meshes'}`, async () => {
+    const reply = { ...GOOD, report_markdown: 'Date: 2026-12-04' };
+    const turn = await driveTurn(async () => reply, { turnCase: RYAN_ROUND_BAR, message: RYAN_REPORT_MODE_PROMPT, afterResults });
+    assert.equal(turn.final.type, 'final_answer');
+    assert.equal(turn.localRuns.length, 1);
+    assert.match(turn.answer, /from FEA: \+0\.41/);
+    assert.doesNotMatch(turn.answer, /couldn't finish|did not complete/);
+  });
+}
+
+test('with no finished FEA run, a bare tool summary is not passed off as the answer', () => {
+  assert.equal(answerFromResults([{ toolName: 'get_material_properties', summary: 'Retrieved reference properties for Al 7075-T6.' }]), '');
+  assert.match(answerFromResults([{ toolName: 'run_fea', summary: 'VALID', governingMargin: 0.41, data: { results: GOOD.results } }]), /from FEA: \+0\.41/);
 });

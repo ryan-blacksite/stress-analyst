@@ -11,8 +11,11 @@
  *      bar with a distributed load, its margin must use the root stress (73,340 psi by hand, MS_ult +0.04), the answer
  *      must say what was modeled and agree with the hand calc, the report must carry today's date, and the reply must
  *      carry plot data for the page.
+ *   4. and 5. Ryan's prompt from 2026-12-04 22:02 CT, word for word with Report Mode on, where the real model stopped
+ *      without an answer and the page said "I couldn't finish this one". In turn 4 the model keeps asking for finer
+ *      meshes "for convergence"; in turn 5 it writes nothing at all. Both must still end in the FEA answer.
  */
-import { driveTurn, RYAN_ROOT_STRESS, RYAN_ROUND_BAR } from './fea-turn-harness.ts';
+import { driveTurn, RYAN_REPORT_MODE_PROMPT, RYAN_ROOT_STRESS, RYAN_ROUND_BAR } from './fea-turn-harness.ts';
 
 const URL = (process.argv[2] ?? 'http://127.0.0.1:18765').replace(/\/+$/, '');
 
@@ -89,4 +92,23 @@ if (!ryan.answer.startsWith('**What the FEA modeled:** solid round bar, 1 in dia
 }
 console.log(`turn 3 (Ryan's round bar, 100 lb/in): root stress ${Math.round(rootPsi)} psi (hand ${Math.round(RYAN_ROOT_STRESS)}), `
   + `ultimate margin ${ultimate >= 0 ? '+' : ''}${ultimate.toFixed(3)}, ${ryanReply.field.nodes.length} plot nodes; answer:\n${ryan.answer}`);
+for (const [turn, afterResults] of [[4, 'convergence_loop'], [5, 'empty']] as const) {
+  const reportTurn = await driveTurn(solve, { turnCase: RYAN_ROUND_BAR, message: RYAN_REPORT_MODE_PROMPT, afterResults });
+  if (reportTurn.final.type !== 'final_answer') fail(`turn ${turn} (${afterResults}) ended as ${reportTurn.final.type}: ${JSON.stringify(reportTurn.final).slice(0, 300)}`);
+  if (reportTurn.localRuns.length !== 1) fail(`turn ${turn} ran the solver ${reportTurn.localRuns.length} times, expected once`);
+  const reply = reportTurn.localRuns[0].reply as typeof ryanReply;
+  const turnRoot = reply.results?.governing_stress?.psi ?? 0;
+  const turnUlt = reply.results?.margins?.find((m) => m.check === 'ultimate')?.margin ?? NaN;
+  if (Math.abs(turnRoot / RYAN_ROOT_STRESS - 1) > 0.02 || Math.abs(turnUlt - (76000 / RYAN_ROOT_STRESS - 1)) > 0.02) {
+    fail(`turn ${turn} root ${turnRoot} psi, ultimate margin ${turnUlt}`);
+  }
+  if (!reply.field?.nodes?.length) fail(`turn ${turn} reply has no plot data`);
+  const a = reportTurn.answer;
+  if (!a.startsWith('**What the FEA modeled:** solid round bar') || !a.includes('Hand calc vs FEA') || !a.includes(`from FEA: ${turnUlt >= 0 ? '+' : ''}${turnUlt.toFixed(2)}`)
+    || a.includes("couldn't finish") || a.includes('did not complete')) {
+    fail(`turn ${turn} answer: ${a.slice(0, 800)}`);
+  }
+  console.log(`turn ${turn} (Report Mode, model ${afterResults === 'empty' ? 'wrote nothing' : 'kept asking for finer meshes'}): `
+    + `root ${Math.round(turnRoot)} psi, ultimate margin ${turnUlt >= 0 ? '+' : ''}${turnUlt.toFixed(3)}; model steps: ${reportTurn.calls.join(' > ')}`);
+}
 console.log('PASS: FEA chat turns end to end');
