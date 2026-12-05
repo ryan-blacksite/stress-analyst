@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { BAR, driveTurn, RYAN_REPORT_MODE_PROMPT, RYAN_ROOT_STRESS, RYAN_ROUND_BAR } from '../../scripts/fea-turn-harness.ts';
 import { feaRunCompleted, prepareFeaJob } from './feaSpec.ts';
-import { describeFeaModel, todayIso, withFeaOutcome, withoutModeNote } from './stressAnalystBrain.ts';
+import { answerFromResults, describeFeaModel, todayIso, withFeaOutcome, withoutModeNote } from './stressAnalystBrain.ts';
 
 delete process.env.FEA_SERVICE_URL;
 
@@ -169,3 +169,8 @@ for (const afterResults of ['convergence_loop', 'empty'] as const) {
     assert.doesNotMatch(turn.answer, /couldn't finish|did not complete/);
   });
 }
+
+test('with no finished FEA run, a bare tool summary is not passed off as the answer', () => {
+  assert.equal(answerFromResults([{ toolName: 'get_material_properties', summary: 'Retrieved reference properties for Al 7075-T6.' }]), '');
+  assert.match(answerFromResults([{ toolName: 'run_fea', summary: 'VALID', governingMargin: 0.41, data: { results: GOOD.results } }]), /from FEA: \+0\.41/);
+});

@@ -489,12 +489,16 @@ async function writtenAnswer(conversation: OpenRouterMessage[], deps: LoopDeps):
   }
 }
 
-/** A plain answer built from the tool results alone, used only when the model wrote nothing. */
+/**
+ * A plain answer built from a finished FEA run's report, used only when the model wrote nothing. Empty when no FEA run
+ * finished: other tools' results are a one-line summary, not an answer, so those turns still go to review.
+ */
 export function answerFromResults(results: ToolRecord[]): string {
   const completed = results.filter((r) => feaRunCompleted(r as { toolName?: unknown; data?: unknown }));
   const fea = completed[completed.length - 1];
+  if (!fea) return '';
   const lines: string[] = [];
-  if (fea) {
+  {
     const margin = typeof fea.governingMargin === 'number' ? ` Governing margin of safety from FEA: ${signedMargin(fea.governingMargin)}.` : '';
     lines.push(`${fea.summary ?? 'FEA finished.'}${margin}`);
     const report = isRecord(fea.data) && typeof fea.data.report_markdown === 'string' ? fea.data.report_markdown.trim() : '';
