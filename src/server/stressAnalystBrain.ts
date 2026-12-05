@@ -18,7 +18,8 @@ import type {
 
 const DEFAULT_MODEL = process.env.STRESS_ANALYST_CHAT_MODEL ?? 'google/gemma-4-31b-it';
 const MAX_TOOL_ROUNDS = 8;
-const MAX_TOKENS = 1400;
+// Report Mode asks for every calculation written out; 1400 tokens cut those answers off, sometimes to nothing.
+const MAX_TOKENS = 4000;
 /** FEA runs on the user's PC per message, counting failed ones; matches MAX_LOCAL_RUNS in src/api/client.ts. */
 export const MAX_LOCAL_FEA_RUNS = 3;
 
@@ -41,7 +42,9 @@ Operating rules:
 11. For a finite element analysis, call run_fea with a job spec built from what the user gave. Never write solver input, geometry code or FEA results yourself. If the user gave no supports, use "template_default" and say at the top that the supports were assumed. Present the returned report's numbers exactly as returned; if its verdict says NOT VALID, say so and do not quote the margins as usable.
 12. If run_fea returns an error (the job did not complete), fix the job spec and call run_fea again. If FEA still did not complete, say so first, in plain words, and never present a margin as an FEA result: label any margin you give as a hand calculation and name the tool that produced it.
 13. The FEA must model the part and load the user described: a round bar is round_bar with its diameter, a load per inch is a distributed load with its total, never a square section or a tip force in their place. If the job you can build differs from what the user described, say how before you give any result.
-14. Use only today's date (given below) for any date you write; never make one up.`;
+14. Use only today's date (given below) for any date you write; never make one up.
+15. run_fea always meshes with quadratic 10-node tetrahedra (C3D10) and runs its own mesh convergence study; the convergence levels and whether it converged come back in the results. One run_fea call answers a request for quadratic elements and mesh convergence: never call it again with a different mesh, and show the convergence table it returned.
+16. Messages may start with a [REPORT_MODE: ...] or [CHAT_MODE: ...] note from the page. It only sets how long and how detailed your answer is; it never changes which tools you call or whether you finish.`;
 
 function localSolverPromptNote(options: LoopOptions): string {
   if (process.env.FEA_SERVICE_URL?.trim()) return '';
@@ -119,13 +122,13 @@ function parsePotentialFlaggedResponse(content: string): FlaggedForReview | null
   }
 }
 
-async function callChat(messages: OpenRouterMessage[]): Promise<OpenRouterChatResponse> {
+async function callChat(messages: OpenRouterMessage[], opts: ChatCallOptions = {}): Promise<OpenRouterChatResponse> {
   // SAF-527: only tool-capable providers may serve this request; none available is an error, never a toolless answer.
   return openRouterFetch<OpenRouterChatResponse>('/chat/completions', withToolCapableRouting({
     model: DEFAULT_MODEL,
     messages,
     tools: STRESS_ANALYST_TOOL_DEFINITIONS,
-    tool_choice: 'auto',
+    tool_choice: opts.toolChoice ?? 'auto',
     temperature: 0.2,
     max_tokens: MAX_TOKENS,
   }));
@@ -298,8 +301,18 @@ export function withFeaOutcome(answer: string, results: ToolRecord[]): string {
   return `**FEA did not complete for this question.** ${source}\n\n${answer}`;
 }
 
+/** The user's words without the page's [REPORT_MODE: ...] or [CHAT_MODE: ...] note in front. */
+export function withoutModeNote(text: string): string {
+  return text.replace(/^\s*\[(?:REPORT|CHAT)_MODE:[^\]]*\]\s*/, '').trim();
+}
+
+export interface ChatCallOptions {
+  /** 'none' asks for a written answer from the tool results so far, with no more tool calls. */
+  toolChoice?: 'auto' | 'none';
+}
+
 export interface LoopDeps {
-  chat: (messages: OpenRouterMessage[]) => Promise<OpenRouterChatResponse>;
+  chat: (messages: OpenRouterMessage[], opts?: ChatCallOptions) => Promise<OpenRouterChatResponse>;
   references: typeof retrieveRelevantAnalysisReferences;
 }
 
@@ -311,7 +324,7 @@ export async function runStressAnalystLoop(
   options: LoopOptions = {},
   deps: LoopDeps = DEFAULT_DEPS,
 ): Promise<StressAnalystResponse> {
-  const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user')?.content ?? '';
+  const latestUserMessage = withoutModeNote([...messages].reverse().find((message) => message.role === 'user')?.content ?? '');
   const knowledgeContext = await deps.references(latestUserMessage, 4);
 
   const conversation: OpenRouterMessage[] = [
@@ -361,10 +374,12 @@ export async function runStressAnalystLoop(
     );
   }
 
+  let endReason = `${MAX_TOOL_ROUNDS} tool rounds used up`;
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const response = await deps.chat(conversation);
     const assistant = response.choices?.[0]?.message;
     if (!assistant) {
+      endReason = 'no message from the model';
       break;
     }
 
@@ -378,6 +393,7 @@ export async function runStressAnalystLoop(
       }
 
       if (!content) {
+        endReason = `empty answer (finish_reason ${response.choices?.[0]?.finish_reason ?? 'none'})`;
         break;
       }
 
@@ -431,6 +447,23 @@ export async function runStressAnalystLoop(
     }
   }
 
+  // The model stopped without an answer. Never throw away tool results the user's question was answered by.
+  // exchanges holds every tool call of this message, the earlier legs' included, once each.
+  const allResults = exchanges.map((exchange) => exchange.result as ToolRecord);
+  console.warn(`[stress-analyst] loop ended without an answer: ${endReason}; tools: ${allResults.map((r) => r.toolName).join(', ') || 'none'}`);
+  if (allResults.length) {
+    const closing = await writtenAnswer(conversation, deps);
+    const answer = closing || answerFromResults(allResults);
+    if (answer) {
+      return {
+        type: 'final_answer',
+        answer: withFeaOutcome(answer, allResults),
+        toolRounds: MAX_TOOL_ROUNDS,
+        toolExecutions,
+        knowledgeContext,
+      };
+    }
+  }
   return flaggedOrSolverGuidance(
     toolExecutions,
     options,
@@ -439,4 +472,37 @@ export async function runStressAnalystLoop(
     MAX_TOOL_ROUNDS,
     knowledgeContext,
   );
+}
+
+const WRITE_IT_UP = 'Write your answer to the user now from the tool results above. Do not call any more tools. '
+  + 'Give the FEA numbers exactly as returned, the hand calculation beside them, and the governing margin of safety.';
+
+/** One last call that asks for a written answer and allows no tool calls. Empty if the model still gives nothing usable. */
+async function writtenAnswer(conversation: OpenRouterMessage[], deps: LoopDeps): Promise<string> {
+  try {
+    const response = await deps.chat([...conversation, { role: 'user', content: WRITE_IT_UP }], { toolChoice: 'none' });
+    const content = (response.choices?.[0]?.message?.content ?? '').trim();
+    return content && !parsePotentialFlaggedResponse(content) ? content : '';
+  } catch (error) {
+    console.warn(`[stress-analyst] closing answer call failed: ${error instanceof Error ? error.message : String(error)}`);
+    return '';
+  }
+}
+
+/** A plain answer built from the tool results alone, used only when the model wrote nothing. */
+export function answerFromResults(results: ToolRecord[]): string {
+  const completed = results.filter((r) => feaRunCompleted(r as { toolName?: unknown; data?: unknown }));
+  const fea = completed[completed.length - 1];
+  const lines: string[] = [];
+  if (fea) {
+    const margin = typeof fea.governingMargin === 'number' ? ` Governing margin of safety from FEA: ${signedMargin(fea.governingMargin)}.` : '';
+    lines.push(`${fea.summary ?? 'FEA finished.'}${margin}`);
+    const report = isRecord(fea.data) && typeof fea.data.report_markdown === 'string' ? fea.data.report_markdown.trim() : '';
+    if (report) lines.push(report);
+  }
+  for (const r of results) {
+    if (r.toolName === 'run_fea' || !r.summary) continue;
+    lines.push(`**${r.toolName}:** ${r.summary}${typeof r.governingMargin === 'number' ? ` (margin ${signedMargin(r.governingMargin)})` : ''}`);
+  }
+  return lines.join('\n\n');
 }
